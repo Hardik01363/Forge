@@ -1,4 +1,4 @@
-use crate::ast::{AstArena, BinaryOp, ExprId, ExprKind, Program, Statement, UnaryOp};
+use crate::ast::{AstArena, BinaryOp, BlockItem, ExprId, ExprKind, Program, Statement, UnaryOp};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Val {
@@ -133,6 +133,16 @@ impl<'a> IrLowerer<'a> {
         label
     }
 
+    fn extract_lvalue_name(&self, mut expr_id: ExprId) -> String {
+        loop {
+            match &self.arena[expr_id].kind {
+                ExprKind::Identifier(name) => return name.clone(),
+                ExprKind::Grouping(inner) => expr_id = *inner,
+                other => unreachable!("invalid lvalue survived semantic analysis: {other:?}"),
+            }
+        }
+    }
+
     //lowers an AST expression into a sequence of TAC instructions,
     //returning the `Val` (constant or temporary) that holds the final result.
     pub fn lower_expr(&mut self, expr_id: ExprId) -> Val {
@@ -249,6 +259,16 @@ impl<'a> IrLowerer<'a> {
                     }
                 }
             }
+            ExprKind::Assignment { left, right } => {
+                let target_name = self.extract_lvalue_name(*left);
+                let rhs_val = self.lower_expr(*right);
+                let dst = Val::Var(target_name);
+                self.instructions.push(Instruction::Copy {
+                    src: rhs_val,
+                    dst: dst.clone(),
+                });
+                dst
+            }
             ExprKind::Float(_) => todo!("will implement floating point lowering later :D"),
         }
     }
@@ -257,11 +277,35 @@ impl<'a> IrLowerer<'a> {
     pub fn lower_program(arena: &AstArena, program: &Program) -> IrProgram {
         let mut lowerer = IrLowerer::new(arena);
 
-        match &program.function.body {
-            Statement::Return(expr_id) => {
-                let result_val = lowerer.lower_expr(*expr_id);
-                lowerer.instructions.push(Instruction::Return(result_val));
+        for item in &program.function.body {
+            match item {
+                BlockItem::Declaration(decl) => {
+                    if let Some(init_id) = decl.init {
+                        let init_val = lowerer.lower_expr(init_id);
+                        lowerer.instructions.push(Instruction::Copy {
+                            src: init_val,
+                            dst: Val::Var(decl.name.clone()),
+                        });
+                    }
+                }
+                BlockItem::Statement(stmt) => match stmt {
+                    Statement::Return(expr_id) => {
+                        let result_val = lowerer.lower_expr(*expr_id);
+                        lowerer.instructions.push(Instruction::Return(result_val));
+                    }
+                    Statement::Expression(expr_id) => {
+                        lowerer.lower_expr(*expr_id);
+                    }
+                    Statement::Null => {}
+                },
             }
+        }
+
+        //for C99/C23, falling off the end of main() implicitly returns 0
+        if !matches!(lowerer.instructions.last(), Some(Instruction::Return(_))) {
+            lowerer
+                .instructions
+                .push(Instruction::Return(Val::Constant(0)));
         }
 
         let function = IrFunction {
@@ -358,5 +402,34 @@ mod tests {
             )
         });
         assert!(has_relational);
+    }
+
+    #[test]
+    fn lowers_variable_declaration_and_assignment() {
+        let src = "int main(void) { int a = 2; a = a + 3; return a; }";
+        let mut parsed = Parser::parse_program(src).unwrap();
+        crate::resolve::Resolver::resolve_program(&mut parsed).unwrap();
+        let ir = IrLowerer::lower_program(&parsed.arena, &parsed.program);
+
+        assert_eq!(
+            ir.functions[0].instructions,
+            vec![
+                Instruction::Copy {
+                    src: Val::Constant(2),
+                    dst: Val::Var("a.0".to_string()),
+                },
+                Instruction::Binary {
+                    op: IrBinaryOp::Add,
+                    left: Val::Var("a.0".to_string()),
+                    right: Val::Constant(3),
+                    dst: Val::Var("tmp.0".to_string()),
+                },
+                Instruction::Copy {
+                    src: Val::Var("tmp.0".to_string()),
+                    dst: Val::Var("a.0".to_string()),
+                },
+                Instruction::Return(Val::Var("a.0".to_string())),
+            ]
+        );
     }
 }

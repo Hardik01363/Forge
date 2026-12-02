@@ -139,7 +139,10 @@ mod tests {
         }
         match &parsed.program.function.body[2] {
             BlockItem::Statement(Statement::Return(expr_id)) => {
-                assert_eq!(parsed.arena[*expr_id].kind, ExprKind::Identifier("a.0".to_string()));
+                assert_eq!(
+                    parsed.arena[*expr_id].kind,
+                    ExprKind::Identifier("a.0".to_string())
+                );
             }
             other => panic!("expected Return, got {other:?}"),
         }
@@ -150,7 +153,10 @@ mod tests {
         let src = "int main(void) { int a = 1; int a = 2; return a; }";
         let mut parsed = Parser::parse_program(src).unwrap();
         let err = Resolver::resolve_program(&mut parsed).unwrap_err();
-        assert!(err.message.contains("duplicate declaration of variable 'a'"));
+        assert!(
+            err.message
+                .contains("duplicate declaration of variable 'a'")
+        );
     }
 
     #[test]
