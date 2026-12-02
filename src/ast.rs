@@ -61,13 +61,28 @@ impl fmt::Display for BinaryOp {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Statement {
-    Return(ExprId), //4 byte id pointing to the root expression being returned
+    Return(ExprId),     //return <expr>;
+    Expression(ExprId), //<expr>;
+    Null,               //; (empty statement, just a semicolon)
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Declaration {
+    pub name: String,
+    pub init: Option<ExprId>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum BlockItem {
+    Statement(Statement),
+    Declaration(Declaration),
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct FunctionDeclaration {
     pub name: String,
-    pub body: Statement,
+    pub body: Vec<BlockItem>,
     pub span: Span,
 }
 
@@ -87,6 +102,10 @@ pub enum ExprKind {
     },
     Binary {
         op: BinaryOp,
+        left: ExprId,
+        right: ExprId,
+    },
+    Assignment {
         left: ExprId,
         right: ExprId,
     },

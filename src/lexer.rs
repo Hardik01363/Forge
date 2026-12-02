@@ -56,10 +56,10 @@ pub enum TokenKind {
     Percent,
     Tilde, //for bitwise NOT
     Bang,  //for logical NOT
+    Equal, //=
     Eof,
 
     //relational and logical operators
-    Equal,        //=
     Less,         //<
     LessEqual,    //<=
     Greater,      //>
