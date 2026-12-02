@@ -59,6 +59,7 @@ pub enum TokenKind {
     Eof,
 
     //relational and logical operators
+    Equal,        //=
     Less,         //<
     LessEqual,    //<=
     Greater,      //>
@@ -549,13 +550,7 @@ impl<'a> Iterator for Lexer<'a> {
                     self.advance();
                     TokenKind::EqualEqual
                 } else {
-                    return Some(Err(LexError {
-                        message: "unexpected character '='".to_string(),
-                        span: Span {
-                            start,
-                            end: self.pos,
-                        },
-                    }));
+                    TokenKind::Equal
                 }
             }
             b'!' => {
@@ -1012,6 +1007,31 @@ mod tests {
                 TokenKind::BangEqual,
                 TokenKind::AmpAmp,
                 TokenKind::PipePipe,
+                TokenKind::Eof,
+            ]
+        );
+    }
+
+    #[test]
+    fn assignment_and_equality_are_distinguished() {
+        let kinds: Vec<TokenKind> = Lexer::new("a = 1 == 2;").map(|t| t.unwrap().kind).collect();
+        assert_eq!(
+            kinds,
+            vec![
+                TokenKind::Identifier("a".to_string()),
+                TokenKind::Equal,
+                TokenKind::Constant {
+                    value: 1,
+                    suffix: IntSuffix::Unsuffixed,
+                    base: IntBase::Decimal,
+                },
+                TokenKind::EqualEqual,
+                TokenKind::Constant {
+                    value: 2,
+                    suffix: IntSuffix::Unsuffixed,
+                    base: IntBase::Decimal,
+                },
+                TokenKind::Semicolon,
                 TokenKind::Eof,
             ]
         );
