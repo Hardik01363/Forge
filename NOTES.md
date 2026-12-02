@@ -146,3 +146,21 @@ To conform with standard C compilation pipelines and support preprocessor direct
   ```nasm
   movzbl  %al, %r10d
   movl    %r10d, -dst(%rbp)
+
+---
+
+## Local Variables & Semantic Analysis (`src/resolve.rs`, `src/parser.rs`, `src/ir.rs`)
+
+### Multi-Item Function Bodies & Right-Associative Assignment
+- **Block Items:** Function bodies hold `Vec<BlockItem>`, unifying variable declarations (`int a = 5;`, `int b;`) and statements (`return`, expression statements, and empty `;` null statements) in arbitrary order.
+- **Pratt Assignment Precedence:** `=` is parsed as a right-associative infix operator with binding power `(2, 1)` (`left_bp > right_bp`), naturally grouping chained assignments right-to-left (`a = b = 5` $\rightarrow$ `a = (b = 5)`).
+
+### Semantic Analysis Pass (`Resolver`)
+A dedicated semantic validation pass runs between parsing and IR lowering (`--validate` driver flag):
+- **Symbol Resolution & Unique Renaming:** Maps source identifiers to unique internal names (`a` $\rightarrow$ `a.0`), preparing for nested block scoping without modifying IR lowering.
+- **Declaration Rules:** Rejects duplicate declarations within the same scope and undeclared identifier references, while permitting self-referential initializers (`int a = a;`) per C scope rules.
+- **Lvalue Validation:** Enforces modifiable lvalue checks on the left-hand side of assignments (`2 = 3` rejected semantically rather than syntactically), keeping the parser ready for future pointer dereferences and array subscripts.
+
+### TAC Lowering & Implicit Return
+- Assignments evaluate the right-hand side first, emit `Instruction::Copy`, and yield the target variable so assignments compose inside larger expressions.
+- Functions without a trailing `return` automatically emit `Return(Constant(0))` per C99/C23 `main` semantics.
