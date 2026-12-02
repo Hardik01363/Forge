@@ -1,13 +1,16 @@
 use forge::codegen::Codegen;
 use forge::ir::IrLowerer;
 use forge::parser::Parser;
+use forge::resolve::Resolver;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, exit};
 
 fn print_usage_and_exit() -> ! {
-    eprintln!("Usage: forge <source.c> [--lex | --parse | --codegen | -S] [-o <output>]");
+    eprintln!(
+        "Usage: forge <source.c> [--lex | --parse | --validate | --codegen | -S] [-o <output>]"
+    );
     exit(1);
 }
 
@@ -21,6 +24,7 @@ fn main() {
     let mut output_file: Option<String> = None;
     let mut lex_only = false;
     let mut parse_only = false;
+    let mut validate_only = false;
     let mut codegen_only = false;
     let mut emit_asm_only = false;
 
@@ -29,6 +33,7 @@ fn main() {
         match args[i].as_str() {
             "--lex" => lex_only = true,
             "--parse" => parse_only = true,
+            "--validate" => validate_only = true,
             "--codegen" => codegen_only = true,
             "-S" => emit_asm_only = true,
             "-o" => {
@@ -108,7 +113,7 @@ fn main() {
     }
 
     //parsing phase
-    let parsed = match Parser::parse_program(&source_code) {
+    let mut parsed = match Parser::parse_program(&source_code) {
         Ok(p) => p,
         Err(err) => {
             eprintln!("ParseError at {:?}: {}", err.span, err.message);
@@ -117,6 +122,16 @@ fn main() {
     };
 
     if parse_only {
+        return;
+    }
+
+    //semantic analysis phase
+    if let Err(err) = Resolver::resolve_program(&mut parsed) {
+        eprintln!("SemanticError at {:?}: {}", err.span, err.message);
+        exit(1);
+    }
+
+    if validate_only {
         return;
     }
 

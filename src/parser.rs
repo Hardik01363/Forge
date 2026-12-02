@@ -272,7 +272,7 @@ impl<'a> Parser<'a> {
         self.expect(&TokenKind::OpenBrace)?;
 
         let mut body = Vec::new();
-        while self.peek_kind()? != &TokenKind::CloseBrace {
+        while !matches!(self.peek_kind()?, TokenKind::CloseBrace | TokenKind::Eof) {
             body.push(self.parse_block_item()?);
         }
 
@@ -473,10 +473,12 @@ mod tests {
         let src = "int main(void) {\n    return 42;\n}";
         let parsed = Parser::parse_program(src).unwrap();
         assert_eq!(parsed.program.function.name, "main");
-        match &parsed.program.function.body {
-            Statement::Return(expr_id) => {
+        assert_eq!(parsed.program.function.body.len(), 1);
+        match &parsed.program.function.body[0] {
+            BlockItem::Statement(Statement::Return(expr_id)) => {
                 assert_eq!(parsed.arena[*expr_id].kind, ExprKind::Integer(42));
             }
+            other => panic!("expected Return statement, got {other:?}"),
         }
     }
 
@@ -539,20 +541,6 @@ mod tests {
                 assert_eq!(arena[*right].kind, ExprKind::Integer(3));
             }
             other => panic!("expected LogicalOr, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn parses_minimal_main_function() {
-        let src = "int main(void) {\n    return 42;\n}";
-        let parsed = Parser::parse_program(src).unwrap();
-        assert_eq!(parsed.program.function.name, "main");
-        assert_eq!(parsed.program.function.body.len(), 1);
-        match &parsed.program.function.body[0] {
-            BlockItem::Statement(Statement::Return(expr_id)) => {
-                assert_eq!(parsed.arena[*expr_id].kind, ExprKind::Integer(42));
-            }
-            other => panic!("expected Return statement, got {other:?}"),
         }
     }
 
