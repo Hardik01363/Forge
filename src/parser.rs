@@ -581,10 +581,22 @@ mod tests {
         let parsed = Parser::parse_program(src).unwrap();
         let body = &parsed.program.function.body;
         assert_eq!(body.len(), 5);
-        assert!(matches!(body[0], BlockItem::Declaration(Declaration { init: None, .. })));
-        assert!(matches!(body[1], BlockItem::Declaration(Declaration { init: Some(_), .. })));
+        assert!(matches!(
+            body[0],
+            BlockItem::Declaration(Declaration { init: None, .. })
+        ));
+        assert!(matches!(
+            body[1],
+            BlockItem::Declaration(Declaration { init: Some(_), .. })
+        ));
         assert!(matches!(body[2], BlockItem::Statement(Statement::Null)));
-        assert!(matches!(body[3], BlockItem::Statement(Statement::Expression(_))));
-        assert!(matches!(body[4], BlockItem::Statement(Statement::Return(_))));
+        assert!(matches!(
+            body[3],
+            BlockItem::Statement(Statement::Expression(_))
+        ));
+        assert!(matches!(
+            body[4],
+            BlockItem::Statement(Statement::Return(_))
+        ));
     }
 }
