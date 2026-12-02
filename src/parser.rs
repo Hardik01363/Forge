@@ -1,6 +1,8 @@
 use crate::ast::{
-    AstArena, BinaryOp, ExprId, ExprKind, FunctionDeclaration, Program, Statement, UnaryOp,
+    AstArena, BinaryOp, BlockItem, Declaration, ExprId, ExprKind, FunctionDeclaration, Program,
+    Statement, UnaryOp,
 };
+
 use crate::lexer::{LexError, Lexer, Span, Token, TokenKind};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,7 +29,7 @@ impl From<LexError> for ParseError {
 //returns the prefix binding power for unary operators.
 fn prefix_binding_power(op: &TokenKind) -> Option<((), u8)> {
     match op {
-        TokenKind::Minus | TokenKind::Tilde | TokenKind::Bang => Some(((), 13)),
+        TokenKind::Minus | TokenKind::Tilde | TokenKind::Bang => Some(((), 15)),
         _ => None,
     }
 }
@@ -35,14 +37,15 @@ fn prefix_binding_power(op: &TokenKind) -> Option<((), u8)> {
 //returns (left_bp, right_bp) for infix binary operators.
 fn infix_binding_power(op: &TokenKind) -> Option<(u8, u8)> {
     match op {
-        TokenKind::Star | TokenKind::Slash | TokenKind::Percent => Some((11, 12)),
-        TokenKind::Plus | TokenKind::Minus => Some((9, 10)),
+        TokenKind::Star | TokenKind::Slash | TokenKind::Percent => Some((13, 14)),
+        TokenKind::Plus | TokenKind::Minus => Some((11, 12)),
         TokenKind::Less | TokenKind::LessEqual | TokenKind::Greater | TokenKind::GreaterEqual => {
-            Some((7, 8))
+            Some((9, 10))
         }
-        TokenKind::EqualEqual | TokenKind::BangEqual => Some((5, 6)),
-        TokenKind::AmpAmp => Some((3, 4)),
-        TokenKind::PipePipe => Some((1, 2)),
+        TokenKind::EqualEqual | TokenKind::BangEqual => Some((7, 8)),
+        TokenKind::AmpAmp => Some((5, 6)),
+        TokenKind::PipePipe => Some((3, 4)),
+        TokenKind::Equal => Some((2, 1)),
         _ => None,
     }
 }
@@ -180,22 +183,6 @@ impl<'a> Parser<'a> {
                     break;
                 }
                 let op_token = self.advance()?;
-                let binary_op = match op_token.kind {
-                    TokenKind::Plus => BinaryOp::Add,
-                    TokenKind::Minus => BinaryOp::Subtract,
-                    TokenKind::Star => BinaryOp::Multiply,
-                    TokenKind::Slash => BinaryOp::Divide,
-                    TokenKind::Percent => BinaryOp::Modulo,
-                    TokenKind::EqualEqual => BinaryOp::Equal,
-                    TokenKind::BangEqual => BinaryOp::NotEqual,
-                    TokenKind::Less => BinaryOp::LessThan,
-                    TokenKind::LessEqual => BinaryOp::LessOrEqual,
-                    TokenKind::Greater => BinaryOp::GreaterThan,
-                    TokenKind::GreaterEqual => BinaryOp::GreaterOrEqual,
-                    TokenKind::AmpAmp => BinaryOp::LogicalAnd,
-                    TokenKind::PipePipe => BinaryOp::LogicalOr,
-                    _ => unreachable!(),
-                };
                 let rhs = self.parse_expr_bp(r_bp)?;
                 let lhs_span = self.arena[lhs].span;
                 let rhs_span = self.arena[rhs].span;
@@ -203,14 +190,41 @@ impl<'a> Parser<'a> {
                     start: lhs_span.start,
                     end: rhs_span.end,
                 };
-                lhs = self.arena.alloc(
-                    ExprKind::Binary {
-                        op: binary_op,
-                        left: lhs,
-                        right: rhs,
-                    },
-                    span,
-                );
+
+                lhs = if op_token.kind == TokenKind::Equal {
+                    self.arena.alloc(
+                        ExprKind::Assignment {
+                            left: lhs,
+                            right: rhs,
+                        },
+                        span,
+                    )
+                } else {
+                    let binary_op = match op_token.kind {
+                        TokenKind::Plus => BinaryOp::Add,
+                        TokenKind::Minus => BinaryOp::Subtract,
+                        TokenKind::Star => BinaryOp::Multiply,
+                        TokenKind::Slash => BinaryOp::Divide,
+                        TokenKind::Percent => BinaryOp::Modulo,
+                        TokenKind::EqualEqual => BinaryOp::Equal,
+                        TokenKind::BangEqual => BinaryOp::NotEqual,
+                        TokenKind::Less => BinaryOp::LessThan,
+                        TokenKind::LessEqual => BinaryOp::LessOrEqual,
+                        TokenKind::Greater => BinaryOp::GreaterThan,
+                        TokenKind::GreaterEqual => BinaryOp::GreaterOrEqual,
+                        TokenKind::AmpAmp => BinaryOp::LogicalAnd,
+                        TokenKind::PipePipe => BinaryOp::LogicalOr,
+                        _ => unreachable!(),
+                    };
+                    self.arena.alloc(
+                        ExprKind::Binary {
+                            op: binary_op,
+                            left: lhs,
+                            right: rhs,
+                        },
+                        span,
+                    )
+                };
                 continue;
             }
             break;
@@ -236,7 +250,7 @@ impl<'a> Parser<'a> {
         Ok(Program { function })
     }
 
-    //eg : <function> ::= "int" <identifier> "(" "void" ")" "{" <statement> "}"
+    //<function> ::= "int" <identifier> "(" "void" ")" "{" { <block-item> } "}"
     fn parse_function_declaration(&mut self) -> Result<FunctionDeclaration, ParseError> {
         let start_span = self.peek_span();
         self.expect(&TokenKind::Int)?;
@@ -257,7 +271,10 @@ impl<'a> Parser<'a> {
         self.expect(&TokenKind::CloseParen)?;
         self.expect(&TokenKind::OpenBrace)?;
 
-        let body = self.parse_statement()?;
+        let mut body = Vec::new();
+        while self.peek_kind()? != &TokenKind::CloseBrace {
+            body.push(self.parse_block_item()?);
+        }
 
         let close_brace = self.expect(&TokenKind::CloseBrace)?;
 
@@ -269,12 +286,66 @@ impl<'a> Parser<'a> {
         Ok(FunctionDeclaration { name, body, span })
     }
 
-    //eg : <statement> ::= "return" <exp> ";"
+    //<block-item> ::= <declaration> | <statement>
+    fn parse_block_item(&mut self) -> Result<BlockItem, ParseError> {
+        if self.peek_kind()? == &TokenKind::Int {
+            Ok(BlockItem::Declaration(self.parse_declaration()?))
+        } else {
+            Ok(BlockItem::Statement(self.parse_statement()?))
+        }
+    }
+
+    //<declaration> ::= "int" <identifier> [ "=" <exp> ] ";"
+    fn parse_declaration(&mut self) -> Result<Declaration, ParseError> {
+        let start_span = self.peek_span();
+        self.expect(&TokenKind::Int)?;
+
+        let name_token = self.advance()?;
+        let name = match name_token.kind {
+            TokenKind::Identifier(name) => name,
+            other => {
+                return Err(ParseError {
+                    message: format!("expected variable name, found {other:?}"),
+                    span: name_token.span,
+                });
+            }
+        };
+
+        let init = if self.peek_kind()? == &TokenKind::Equal {
+            self.advance()?;
+            Some(self.parse_expression()?)
+        } else {
+            None
+        };
+
+        let semi = self.expect(&TokenKind::Semicolon)?;
+        let span = Span {
+            start: start_span.start,
+            end: semi.span.end,
+        };
+
+        Ok(Declaration { name, init, span })
+    }
+
+    //<statement> ::= "return" <exp> ";" | ";" | <exp> ";"
     fn parse_statement(&mut self) -> Result<Statement, ParseError> {
-        self.expect(&TokenKind::Return)?;
-        let expr = self.parse_expression()?;
-        self.expect(&TokenKind::Semicolon)?;
-        Ok(Statement::Return(expr))
+        match self.peek_kind()? {
+            TokenKind::Return => {
+                self.advance()?;
+                let expr = self.parse_expression()?;
+                self.expect(&TokenKind::Semicolon)?;
+                Ok(Statement::Return(expr))
+            }
+            TokenKind::Semicolon => {
+                self.advance()?;
+                Ok(Statement::Null)
+            }
+            _ => {
+                let expr = self.parse_expression()?;
+                self.expect(&TokenKind::Semicolon)?;
+                Ok(Statement::Expression(expr))
+            }
+        }
     }
 }
 
@@ -469,5 +540,51 @@ mod tests {
             }
             other => panic!("expected LogicalOr, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn parses_minimal_main_function() {
+        let src = "int main(void) {\n    return 42;\n}";
+        let parsed = Parser::parse_program(src).unwrap();
+        assert_eq!(parsed.program.function.name, "main");
+        assert_eq!(parsed.program.function.body.len(), 1);
+        match &parsed.program.function.body[0] {
+            BlockItem::Statement(Statement::Return(expr_id)) => {
+                assert_eq!(parsed.arena[*expr_id].kind, ExprKind::Integer(42));
+            }
+            other => panic!("expected Return statement, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parses_right_associative_assignment() {
+        // a = b = 5 should parse as a = (b = 5)
+        let (root, arena) = Parser::parse_all("a = b = 5").unwrap();
+        match &arena[root].kind {
+            ExprKind::Assignment { left, right } => {
+                assert_eq!(arena[*left].kind, ExprKind::Identifier("a".to_string()));
+                match &arena[*right].kind {
+                    ExprKind::Assignment { left, right } => {
+                        assert_eq!(arena[*left].kind, ExprKind::Identifier("b".to_string()));
+                        assert_eq!(arena[*right].kind, ExprKind::Integer(5));
+                    }
+                    other => panic!("expected nested Assignment, got {other:?}"),
+                }
+            }
+            other => panic!("expected Assignment, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parses_declarations_and_null_statements() {
+        let src = "int main(void) { int a; int b = 3; ; a = b; return a; }";
+        let parsed = Parser::parse_program(src).unwrap();
+        let body = &parsed.program.function.body;
+        assert_eq!(body.len(), 5);
+        assert!(matches!(body[0], BlockItem::Declaration(Declaration { init: None, .. })));
+        assert!(matches!(body[1], BlockItem::Declaration(Declaration { init: Some(_), .. })));
+        assert!(matches!(body[2], BlockItem::Statement(Statement::Null)));
+        assert!(matches!(body[3], BlockItem::Statement(Statement::Expression(_))));
+        assert!(matches!(body[4], BlockItem::Statement(Statement::Return(_))));
     }
 }
