@@ -118,7 +118,7 @@ pub struct ExprNode {
     pub span: Span,
 }
 
-use std::ops::Index;
+use std::ops::{Index, IndexMut};
 
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct AstArena {
@@ -185,6 +185,11 @@ impl AstArena {
                 out.push_str(&format!("{pad}ParenExpr\n"));
                 self.format_node(*inner, indent + 1, out);
             }
+            ExprKind::Assignment { left, right } => {
+                out.push_str(&format!("{pad}Assignment '='\n"));
+                self.format_node(*left, indent + 1, out);
+                self.format_node(*right, indent + 1, out);
+            }
         }
     }
 }
@@ -194,6 +199,12 @@ impl Index<ExprId> for AstArena {
 
     fn index(&self, id: ExprId) -> &Self::Output {
         &self.nodes[id.0 as usize]
+    }
+}
+
+impl IndexMut<ExprId> for AstArena {
+    fn index_mut(&mut self, id: ExprId) -> &mut Self::Output {
+        &mut self.nodes[id.0 as usize]
     }
 }
 
