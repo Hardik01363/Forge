@@ -14,7 +14,7 @@ You need the `gcc` command on your path. (On macOS this is an alias for Clang; t
 
 ```
 git clone https://github.com/Hardik01363/Forge.git
-cd wcompiler-tests
+cd compiler-tests
 ./test_compiler --check-setup # make sure you meet all the system requirements
 ```
 
