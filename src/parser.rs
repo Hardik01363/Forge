@@ -4,6 +4,7 @@ use crate::ast::{
 };
 
 use crate::lexer::{LexError, Lexer, Span, Token, TokenKind};
+use std::collections::VecDeque;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParseError {
@@ -29,7 +30,7 @@ impl From<LexError> for ParseError {
 //returns the prefix binding power for unary operators.
 fn prefix_binding_power(op: &TokenKind) -> Option<((), u8)> {
     match op {
-        TokenKind::Minus | TokenKind::Tilde | TokenKind::Bang => Some(((), 15)),
+        TokenKind::Minus | TokenKind::Tilde | TokenKind::Bang => Some(((), 17)),
         _ => None,
     }
 }
@@ -37,14 +38,15 @@ fn prefix_binding_power(op: &TokenKind) -> Option<((), u8)> {
 //returns (left_bp, right_bp) for infix binary operators.
 fn infix_binding_power(op: &TokenKind) -> Option<(u8, u8)> {
     match op {
-        TokenKind::Star | TokenKind::Slash | TokenKind::Percent => Some((13, 14)),
-        TokenKind::Plus | TokenKind::Minus => Some((11, 12)),
+        TokenKind::Star | TokenKind::Slash | TokenKind::Percent => Some((15, 16)),
+        TokenKind::Plus | TokenKind::Minus => Some((13, 14)),
         TokenKind::Less | TokenKind::LessEqual | TokenKind::Greater | TokenKind::GreaterEqual => {
-            Some((9, 10))
+            Some((11, 12))
         }
-        TokenKind::EqualEqual | TokenKind::BangEqual => Some((7, 8)),
-        TokenKind::AmpAmp => Some((5, 6)),
-        TokenKind::PipePipe => Some((3, 4)),
+        TokenKind::EqualEqual | TokenKind::BangEqual => Some((9, 10)),
+        TokenKind::AmpAmp => Some((7, 8)),
+        TokenKind::PipePipe => Some((5, 6)),
+        TokenKind::Question => Some((4, 3)),
         TokenKind::Equal => Some((2, 1)),
         _ => None,
     }
@@ -53,32 +55,45 @@ fn infix_binding_power(op: &TokenKind) -> Option<(u8, u8)> {
 pub struct Parser<'a> {
     lexer: Lexer<'a>,
     arena: AstArena,
-    peek_token: Option<Result<Token, LexError>>,
+    lookahead: VecDeque<Result<Token, LexError>>,
 }
 
 impl<'a> Parser<'a> {
     pub fn new(source: &'a str) -> Self {
-        let mut lexer = Lexer::new(source);
-        let peek_token = lexer.next();
         Self {
-            lexer,
+            lexer: Lexer::new(source),
             arena: AstArena::new(),
-            peek_token,
+            lookahead: VecDeque::new(),
         }
     }
 
-    //returns a reference to the peeked token kind, or EOF if exhausted.
-    fn peek_kind(&self) -> Result<&TokenKind, ParseError> {
-        match &self.peek_token {
+    fn fill_lookahead(&mut self, idx: usize) {
+        while self.lookahead.len() <= idx {
+            match self.lexer.next() {
+                Some(tok) => self.lookahead.push_back(tok),
+                None => break,
+            }
+        }
+    }
+
+    fn peek_kind_at(&mut self, idx: usize) -> Result<&TokenKind, ParseError> {
+        self.fill_lookahead(idx);
+        match self.lookahead.get(idx) {
             Some(Ok(token)) => Ok(&token.kind),
             Some(Err(err)) => Err(ParseError::from(err.clone())),
             None => Ok(&TokenKind::Eof),
         }
     }
 
+    //returns a reference to the peeked token kind, or EOF if exhausted.
+    fn peek_kind(&self) -> Result<&TokenKind, ParseError> {
+        self.peek_kind_at(0)
+    }
+
     //returns the span of the peeked token.
     fn peek_span(&self) -> Span {
-        match &self.peek_token {
+        self.fill_lookahead(0);
+        match self.lookahead.front() {
             Some(Ok(token)) => token.span,
             Some(Err(err)) => err.span,
             None => Span { start: 0, end: 0 },
@@ -87,9 +102,8 @@ impl<'a> Parser<'a> {
 
     //consumes the current token and advances to the next.
     fn advance(&mut self) -> Result<Token, ParseError> {
-        let current = self.peek_token.take();
-        self.peek_token = self.lexer.next();
-        match current {
+        self.fill_lookahead(0);
+        match self.lookahead.pop_front() {
             Some(Ok(token)) => Ok(token),
             Some(Err(err)) => Err(ParseError::from(err)),
             None => Ok(Token {
@@ -183,6 +197,26 @@ impl<'a> Parser<'a> {
                     break;
                 }
                 let op_token = self.advance()?;
+                if op_token.kind == TokenKind::Question {
+                    let then_expr = self.parse_expression()?;
+                    self.expect(&TokenKind::Colon)?;
+                    let else_expr = self.parse_expr_bp(r_bp)?;
+                    let lhs_span = self.arena[lhs].span;
+                    let else_span = self.arena[else_expr].span;
+                    let span = Span {
+                        start: lhs_span.start,
+                        end: else_span.end,
+                    };
+                    lhs = self.arena.alloc(
+                        ExprKind::Conditional {
+                            condition: lhs,
+                            then_expr,
+                            else_expr,
+                        },
+                        span,
+                    );
+                    continue;
+                }
                 let rhs = self.parse_expr_bp(r_bp)?;
                 let lhs_span = self.arena[lhs].span;
                 let rhs_span = self.arena[rhs].span;
@@ -327,14 +361,67 @@ impl<'a> Parser<'a> {
         Ok(Declaration { name, init, span })
     }
 
-    //<statement> ::= "return" <exp> ";" | ";" | <exp> ";"
+    //<statement> ::= "return" <exp> ";"
+    //              | "if" "(" <exp> ")" <statement> [ "else" <statement> ]
+    //              | "goto" <identifier> ";"
+    //              | <identifier> ":" <statement>
+    //              | ";"
+    //              | <exp> ";"
     fn parse_statement(&mut self) -> Result<Statement, ParseError> {
+        //match self.peek_kind()? borrows self mutably for the match scrutinee, so calling self.peek_kind_at(1)? inside the match guard would fail borrow checking (cannot borrow *self as mutable more than once). To avoid that cleanly, i check the 2-token pattern before the match.
+        if matches!(self.peek_kind()?, TokenKind::Identifier(_))
+            && self.peek_kind_at(1)? == &TokenKind::Colon
+        {
+            let label = match self.advance()?.kind {
+                TokenKind::Identifier(name) => name,
+                _ => unreachable!(),
+            };
+            self.advance()?; //consume ':'
+            let statement = Box::new(self.parse_statement()?);
+            return Ok(Statement::Labeled { label, statement });
+        }
+
+        //self.peek_kind()? == &TokenKind::Identifier(String::new()) unreachable because Identifier compares inner String; match below instead
+
         match self.peek_kind()? {
             TokenKind::Return => {
                 self.advance()?;
                 let expr = self.parse_expression()?;
                 self.expect(&TokenKind::Semicolon)?;
                 Ok(Statement::Return(expr))
+            }
+            TokenKind::If => {
+                self.advance()?;
+                self.expect(&TokenKind::OpenParen)?;
+                let condition = self.parse_expression()?;
+                self.expect(&TokenKind::CloseParen)?;
+                let then_branch = Box::new(self.parse_statement()?);
+                let else_branch = if self.peek_kind()? == &TokenKind::Else {
+                    self.advance()?;
+                    Some(Box::new(self.parse_statement()?))
+                } else {
+                    None
+                };
+                Ok(Statement::If {
+                    condition,
+                    then_branch,
+                    else_branch,
+                })
+            }
+            TokenKind::Goto => {
+                self.advance()?;
+                let label_token = self.advance()?;
+                let label = match label_token.kind {
+                    TokenKind::Identifier(name) => name,
+                    other => {
+                        return Err(ParseError {
+                            message: format!("expected label name after goto, found {other:?}"),
+                            span: label_token.span,
+                        });
+                    }
+                };
+                self.expect(&TokenKind::Semicolon)?;
+                Ok(Statement::Goto(label))
             }
             TokenKind::Semicolon => {
                 self.advance()?;
@@ -585,6 +672,45 @@ mod tests {
         assert!(matches!(
             body[4],
             BlockItem::Statement(Statement::Return(_))
+        ));
+    }
+
+    #[test]
+    fn parses_right_associative_ternary_conditional() {
+        //1 ? 2 : 3 ? 4 : 5 -> 1 ? 2 : (3 ? 4 : 5)
+        let (root, arena) = Parser::parse_all("1 ? 2 : 3 ? 4 : 5").unwrap();
+        match &arena[root].kind {
+            ExprKind::Conditional {
+                condition,
+                then_expr,
+                else_expr,
+            } => {
+                assert_eq!(arena[*condition].kind, ExprKind::Integer(1));
+                assert_eq!(arena[*then_expr].kind, ExprKind::Integer(2));
+                assert!(matches!(
+                    arena[*else_expr].kind,
+                    ExprKind::Conditional { .. }
+                ));
+            }
+            other => panic!("expected Conditional, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parses_if_else_and_goto_labels() {
+        let src = "int main(void) { if (1) goto done; else return 0; done: return 42; }";
+        let parsed = Parser::parse_program(src).unwrap();
+        assert_eq!(parsed.program.function.body.len(), 2);
+        assert!(matches!(
+            parsed.program.function.body[0],
+            BlockItem::Statement(Statement::If {
+                else_branch: Some(_),
+                ..
+            })
+        ));
+        assert!(matches!(
+            parsed.program.function.body[1],
+            BlockItem::Statement(Statement::Labeled { .. })
         ));
     }
 }
