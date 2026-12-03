@@ -30,6 +30,9 @@ pub enum TokenKind {
     Int,
     Void,
     Return,
+    If,
+    Else,
+    Goto,
 
     //names and literals (carry data)
     Identifier(String),
@@ -54,9 +57,11 @@ pub enum TokenKind {
     Star,
     Slash,
     Percent,
-    Tilde, //for bitwise NOT
-    Bang,  //for logical NOT
-    Equal, //=
+    Tilde,    //for bitwise NOT
+    Bang,     //for logical NOT
+    Equal,    //=
+    Question, //?
+    Colon,    //:
     Eof,
 
     //relational and logical operators
@@ -374,6 +379,8 @@ impl<'a> Iterator for Lexer<'a> {
             b'/' => TokenKind::Slash,
             b'%' => TokenKind::Percent,
             b'~' => TokenKind::Tilde,
+            b'?' => TokenKind::Question,
+            b':' => TokenKind::Colon,
             //bang handled in the check for != below in the b'!' part
             //identifiers cant start with a digit, but, can contain a digit later on in the name.
             //Thus, this match branch doesnt trigger when the first char encountered is a digit,
@@ -386,6 +393,9 @@ impl<'a> Iterator for Lexer<'a> {
                     "int" => TokenKind::Int,
                     "void" => TokenKind::Void,
                     "return" => TokenKind::Return,
+                    "if" => TokenKind::If,
+                    "else" => TokenKind::Else,
+                    "goto" => TokenKind::Goto,
                     text => TokenKind::Identifier(text.to_string()),
                 }
             }
@@ -1032,6 +1042,24 @@ mod tests {
                     base: IntBase::Decimal,
                 },
                 TokenKind::Semicolon,
+                TokenKind::Eof,
+            ]
+        );
+    }
+
+    #[test]
+    fn control_flow_keywords_and_ternary_tokens_are_lexed() {
+        let kinds: Vec<TokenKind> = Lexer::new("if else goto ? :")
+            .map(|t| t.unwrap().kind)
+            .collect();
+        assert_eq!(
+            kinds,
+            vec![
+                TokenKind::If,
+                TokenKind::Else,
+                TokenKind::Goto,
+                TokenKind::Question,
+                TokenKind::Colon,
                 TokenKind::Eof,
             ]
         );
