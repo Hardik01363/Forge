@@ -63,7 +63,17 @@ impl fmt::Display for BinaryOp {
 pub enum Statement {
     Return(ExprId),     //return <expr>;
     Expression(ExprId), //<expr>;
-    Null,               //; (empty statement, just a semicolon)
+    If {
+        condition: ExprId,
+        then_branch: Box<Statement>,
+        else_branch: Option<Box<Statement>>,
+    },
+    Goto(String),
+    Labeled {
+        label: String,
+        statement: Box<Statement>,
+    },
+    Null, //; (empty statement, just a semicolon)
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -110,6 +120,11 @@ pub enum ExprKind {
         right: ExprId,
     },
     Grouping(ExprId),
+    Conditional {
+        condition: ExprId,
+        then_expr: ExprId,
+        else_expr: ExprId,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -189,6 +204,16 @@ impl AstArena {
                 out.push_str(&format!("{pad}Assignment '='\n"));
                 self.format_node(*left, indent + 1, out);
                 self.format_node(*right, indent + 1, out);
+            }
+            ExprKind::Conditional {
+                condition,
+                then_expr,
+                else_expr,
+            } => {
+                out.push_str(&format!("{pad}ConditionalOperator '?:'\n"));
+                self.format_node(*condition, indent + 1, out);
+                self.format_node(*then_expr, indent + 1, out);
+                self.format_node(*else_expr, indent + 1, out);
             }
         }
     }
