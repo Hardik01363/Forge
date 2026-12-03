@@ -86,12 +86,12 @@ impl<'a> Parser<'a> {
     }
 
     //returns a reference to the peeked token kind, or EOF if exhausted.
-    fn peek_kind(&self) -> Result<&TokenKind, ParseError> {
+    fn peek_kind(&mut self) -> Result<&TokenKind, ParseError> {
         self.peek_kind_at(0)
     }
 
     //returns the span of the peeked token.
-    fn peek_span(&self) -> Span {
+    fn peek_span(&mut self) -> Span {
         self.fill_lookahead(0);
         match self.lookahead.front() {
             Some(Ok(token)) => token.span,

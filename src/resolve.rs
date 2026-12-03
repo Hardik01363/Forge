@@ -19,7 +19,7 @@ pub struct Resolver<'a> {
 }
 
 impl<'a> Resolver<'a> {
-    pub fn new(arena: &'a mut AstArena) -> Self {
+    pub fn new(arena: &'a mut AstArena, function_name: String) -> Self {
         Self {
             arena,
             function_name,

@@ -269,7 +269,89 @@ impl<'a> IrLowerer<'a> {
                 });
                 dst
             }
+            ExprKind::Conditional {
+                condition,
+                then_expr,
+                else_expr,
+            } => {
+                let dst = self.make_temporary();
+                let else_label = self.make_label("cond_else");
+                let end_label = self.make_label("cond_end");
+
+                let cond_val = self.lower_expr(*condition);
+                self.instructions.push(Instruction::JumpIfZero {
+                    condition: cond_val,
+                    target: else_label.clone(),
+                });
+
+                let then_val = self.lower_expr(*then_expr);
+                self.instructions.push(Instruction::Copy {
+                    src: then_val,
+                    dst: dst.clone(),
+                });
+                self.instructions.push(Instruction::Jump(end_label.clone()));
+
+                self.instructions.push(Instruction::Label(else_label));
+                let else_val = self.lower_expr(*else_expr);
+                self.instructions.push(Instruction::Copy {
+                    src: else_val,
+                    dst: dst.clone(),
+                });
+
+                self.instructions.push(Instruction::Label(end_label));
+                dst
+            }
             ExprKind::Float(_) => todo!("will implement floating point lowering later :D"),
+        }
+    }
+
+    fn lower_statement(&mut self, stmt: &Statement) {
+        match stmt {
+            Statement::Return(expr_id) => {
+                let result_val = self.lower_expr(*expr_id);
+                self.instructions.push(Instruction::Return(result_val));
+            }
+            Statement::Expression(expr_id) => {
+                self.lower_expr(*expr_id);
+            }
+            Statement::If {
+                condition,
+                then_branch,
+                else_branch,
+            } => {
+                let cond_val = self.lower_expr(*condition);
+                if let Some(else_stmt) = else_branch {
+                    let else_label = self.make_label("if_else");
+                    let end_label = self.make_label("if_end");
+
+                    self.instructions.push(Instruction::JumpIfZero {
+                        condition: cond_val,
+                        target: else_label.clone(),
+                    });
+                    self.lower_statement(then_branch);
+                    self.instructions.push(Instruction::Jump(end_label.clone()));
+
+                    self.instructions.push(Instruction::Label(else_label));
+                    self.lower_statement(else_stmt);
+                    self.instructions.push(Instruction::Label(end_label));
+                } else {
+                    let end_label = self.make_label("if_end");
+                    self.instructions.push(Instruction::JumpIfZero {
+                        condition: cond_val,
+                        target: end_label.clone(),
+                    });
+                    self.lower_statement(then_branch);
+                    self.instructions.push(Instruction::Label(end_label));
+                }
+            }
+            Statement::Goto(target) => {
+                self.instructions.push(Instruction::Jump(target.clone()));
+            }
+            Statement::Labeled { label, statement } => {
+                self.instructions.push(Instruction::Label(label.clone()));
+                self.lower_statement(statement);
+            }
+            Statement::Null => {}
         }
     }
 
@@ -288,16 +370,7 @@ impl<'a> IrLowerer<'a> {
                         });
                     }
                 }
-                BlockItem::Statement(stmt) => match stmt {
-                    Statement::Return(expr_id) => {
-                        let result_val = lowerer.lower_expr(*expr_id);
-                        lowerer.instructions.push(Instruction::Return(result_val));
-                    }
-                    Statement::Expression(expr_id) => {
-                        lowerer.lower_expr(*expr_id);
-                    }
-                    Statement::Null => {}
-                },
+                BlockItem::Statement(stmt) => lowerer.lower_statement(stmt),
             }
         }
 
