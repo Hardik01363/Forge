@@ -11,7 +11,10 @@ pub struct SemanticError {
 
 pub struct Resolver<'a> {
     arena: &'a mut AstArena,
+    function_name: String,
     variable_map: HashMap<String, String>,
+    label_map: HashMap<String, String>,
+    pending_gotos: Vec<String>,
     counter: usize,
 }
 
@@ -19,7 +22,10 @@ impl<'a> Resolver<'a> {
     pub fn new(arena: &'a mut AstArena) -> Self {
         Self {
             arena,
+            function_name,
             variable_map: HashMap::new(),
+            label_map: HashMap::new(),
+            pending_gotos: Vec::new(),
             counter: 0,
         }
     }
@@ -33,9 +39,19 @@ impl<'a> Resolver<'a> {
 
     //resolves all variables and validates semantics across a parsed program.
     pub fn resolve_program(parsed: &mut ParsedProgram) -> Result<(), SemanticError> {
-        let mut resolver = Resolver::new(&mut parsed.arena);
+        let func_name = parsed.program.function.name.clone();
+        let mut resolver = Resolver::new(&mut parsed.arena, func_name);
         for item in &mut parsed.program.function.body {
             resolver.resolve_block_item(item)?;
+        }
+        //verify all goto targets were declared somewhere in the function
+        for target in &resolver.pending_gotos {
+            if !resolver.label_map.contains_key(target) {
+                return Err(SemanticError {
+                    message: format!("undeclared label '{target}'"),
+                    span: Span { start: 0, end: 0 },
+                });
+            }
         }
         Ok(())
     }
@@ -71,6 +87,35 @@ impl<'a> Resolver<'a> {
         match stmt {
             Statement::Return(expr_id) | Statement::Expression(expr_id) => {
                 self.resolve_expr(*expr_id)
+            }
+            Statement::If {
+                condition,
+                then_branch,
+                else_branch,
+            } => {
+                self.resolve_expr(*condition)?;
+                self.resolve_statement(then_branch)?;
+                if let Some(else_stmt) = else_branch {
+                    self.resolve_statement(else_stmt)?;
+                }
+                Ok(())
+            }
+            Statement::Labeled { label, statement } => {
+                if self.label_map.contains_key(label) {
+                    return Err(SemanticError {
+                        message: format!("duplicate label '{label}'"),
+                        span: Span { start: 0, end: 0 },
+                    });
+                }
+                let resolved = format!(".Luser.{}.{label}", self.function_name);
+                self.label_map.insert(label.clone(), resolved.clone());
+                *label = resolved;
+                self.resolve_statement(statement)
+            }
+            Statement::Goto(target) => {
+                self.pending_gotos.push(target.clone());
+                *target = format!(".Luser.{}.{target}", self.function_name);
+                Ok(())
             }
             Statement::Null => Ok(()),
         }
@@ -117,6 +162,15 @@ impl<'a> Resolver<'a> {
                 }
                 self.resolve_expr(left)?;
                 self.resolve_expr(right)
+            }
+            ExprKind::Conditional {
+                condition,
+                then_expr,
+                else_expr,
+            } => {
+                self.resolve_expr(condition)?;
+                self.resolve_expr(then_expr)?;
+                self.resolve_expr(else_expr)
             }
         }
     }
@@ -180,5 +234,28 @@ mod tests {
         let src = "int main(void) { int a = a; return 0; }";
         let mut parsed = Parser::parse_program(src).unwrap();
         assert!(Resolver::resolve_program(&mut parsed).is_ok());
+    }
+
+    #[test]
+    fn allows_forward_and_backward_goto_labels() {
+        let src = "int main(void) { int a = 1; goto a; a: return a; }";
+        let mut parsed = Parser::parse_program(src).unwrap();
+        assert!(Resolver::resolve_program(&mut parsed).is_ok());
+    }
+
+    #[test]
+    fn rejects_duplicate_label() {
+        let src = "int main(void) { dup: return 1; dup: return 2; }";
+        let mut parsed = Parser::parse_program(src).unwrap();
+        let err = Resolver::resolve_program(&mut parsed).unwrap_err();
+        assert!(err.message.contains("duplicate label 'dup'"));
+    }
+
+    #[test]
+    fn rejects_goto_to_undeclared_label() {
+        let src = "int main(void) { goto missing; return 0; }";
+        let mut parsed = Parser::parse_program(src).unwrap();
+        let err = Resolver::resolve_program(&mut parsed).unwrap_err();
+        assert!(err.message.contains("undeclared label 'missing'"));
     }
 }
