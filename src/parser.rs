@@ -30,7 +30,7 @@ impl From<LexError> for ParseError {
 //returns the prefix binding power for unary operators.
 fn prefix_binding_power(op: &TokenKind) -> Option<((), u8)> {
     match op {
-        TokenKind::Minus | TokenKind::Tilde | TokenKind::Bang => Some(((), 17)),
+        TokenKind::Minus | TokenKind::Tilde | TokenKind::Bang => Some(((), 25)),
         _ => None,
     }
 }
@@ -38,12 +38,16 @@ fn prefix_binding_power(op: &TokenKind) -> Option<((), u8)> {
 //returns (left_bp, right_bp) for infix binary operators.
 fn infix_binding_power(op: &TokenKind) -> Option<(u8, u8)> {
     match op {
-        TokenKind::Star | TokenKind::Slash | TokenKind::Percent => Some((15, 16)),
-        TokenKind::Plus | TokenKind::Minus => Some((13, 14)),
+        TokenKind::Star | TokenKind::Slash | TokenKind::Percent => Some((23, 24)),
+        TokenKind::Plus | TokenKind::Minus => Some((21, 22)),
+        TokenKind::LessLess | TokenKind::GreaterGreater => Some((19, 20)),
         TokenKind::Less | TokenKind::LessEqual | TokenKind::Greater | TokenKind::GreaterEqual => {
-            Some((11, 12))
+            Some((17, 18))
         }
-        TokenKind::EqualEqual | TokenKind::BangEqual => Some((9, 10)),
+        TokenKind::EqualEqual | TokenKind::BangEqual => Some((15, 16)),
+        TokenKind::Amp => Some((13, 14)),
+        TokenKind::Caret => Some((11, 12)),
+        TokenKind::Pipe => Some((9, 10)),
         TokenKind::AmpAmp => Some((7, 8)),
         TokenKind::PipePipe => Some((5, 6)),
         TokenKind::Question => Some((4, 3)),
@@ -240,6 +244,11 @@ impl<'a> Parser<'a> {
                         TokenKind::Star => BinaryOp::Multiply,
                         TokenKind::Slash => BinaryOp::Divide,
                         TokenKind::Percent => BinaryOp::Modulo,
+                        TokenKind::Amp => BinaryOp::BitwiseAnd,
+                        TokenKind::Pipe => BinaryOp::BitwiseOr,
+                        TokenKind::Caret => BinaryOp::BitwiseXor,
+                        TokenKind::LessLess => BinaryOp::ShiftLeft,
+                        TokenKind::GreaterGreater => BinaryOp::ShiftRight,
                         TokenKind::EqualEqual => BinaryOp::Equal,
                         TokenKind::BangEqual => BinaryOp::NotEqual,
                         TokenKind::Less => BinaryOp::LessThan,
