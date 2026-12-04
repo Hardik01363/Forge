@@ -341,7 +341,12 @@ impl Codegen {
                     }
                     //memory-to-memory add / sub is illegal
                     X86Instruction::Binary {
-                        op: op @ (X86BinaryOp::Add | X86BinaryOp::Sub | X86BinaryOp::And | X86BinaryOp::Or | X86BinaryOp::Xor),
+                        op:
+                            op @ (X86BinaryOp::Add
+                            | X86BinaryOp::Sub
+                            | X86BinaryOp::And
+                            | X86BinaryOp::Or
+                            | X86BinaryOp::Xor),
                         src: X86Operand::Stack(src_off),
                         dst: X86Operand::Stack(dst_off),
                     } => {

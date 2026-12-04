@@ -1069,9 +1069,7 @@ mod tests {
 
     #[test]
     fn bitwise_and_shift_operators_are_lexed() {
-        let kinds: Vec<TokenKind> = Lexer::new("& | ^ << >>")
-            .map(|t| t.unwrap().kind)
-            .collect();
+        let kinds: Vec<TokenKind> = Lexer::new("& | ^ << >>").map(|t| t.unwrap().kind).collect();
         assert_eq!(
             kinds,
             vec![
