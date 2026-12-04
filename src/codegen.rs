@@ -5,6 +5,7 @@ use std::fmt::{self, Write};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum X86Reg {
     AX,  //accumulator/return value register (%eax / %rax)
+    CX,  //%ecx / %rcx / %cl (shift count register for bitwise shifts)
     DX,  //dividend high bits, remainder after idiv (%edx / %rdx)
     R10, //scratch register to fix up mv and other limitations (%r10d / %r10)
     R11, //2nd scratch register for instruction fixup (%r11d / %r11)
@@ -28,6 +29,11 @@ pub enum X86BinaryOp {
     Add, //add
     Sub, //sub
     Mul, //imul
+    And, //and
+    Or,  //or
+    Xor, //xor
+    Sal, //sal (left shift)
+    Sar, //sar (arithmetic right shift)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -188,11 +194,21 @@ impl Codegen {
                         match op {
                             crate::ir::IrBinaryOp::Add
                             | crate::ir::IrBinaryOp::Subtract
-                            | crate::ir::IrBinaryOp::Multiply => {
+                            | crate::ir::IrBinaryOp::Multiply
+                            | crate::ir::IrBinaryOp::BitwiseAnd
+                            | crate::ir::IrBinaryOp::BitwiseOr
+                            | crate::ir::IrBinaryOp::BitwiseXor
+                            | crate::ir::IrBinaryOp::ShiftLeft
+                            | crate::ir::IrBinaryOp::ShiftRight => {
                                 let bin_op = match op {
                                     crate::ir::IrBinaryOp::Add => X86BinaryOp::Add,
                                     crate::ir::IrBinaryOp::Subtract => X86BinaryOp::Sub,
                                     crate::ir::IrBinaryOp::Multiply => X86BinaryOp::Mul,
+                                    crate::ir::IrBinaryOp::BitwiseAnd => X86BinaryOp::And,
+                                    crate::ir::IrBinaryOp::BitwiseOr => X86BinaryOp::Or,
+                                    crate::ir::IrBinaryOp::BitwiseXor => X86BinaryOp::Xor,
+                                    crate::ir::IrBinaryOp::ShiftLeft => X86BinaryOp::Sal,
+                                    crate::ir::IrBinaryOp::ShiftRight => X86BinaryOp::Sar,
                                     _ => unreachable!(),
                                 };
                                 //copy left into dst: movl left, dst
@@ -325,7 +341,7 @@ impl Codegen {
                     }
                     //memory-to-memory add / sub is illegal
                     X86Instruction::Binary {
-                        op: op @ (X86BinaryOp::Add | X86BinaryOp::Sub),
+                        op: op @ (X86BinaryOp::Add | X86BinaryOp::Sub | X86BinaryOp::And | X86BinaryOp::Or | X86BinaryOp::Xor),
                         src: X86Operand::Stack(src_off),
                         dst: X86Operand::Stack(dst_off),
                     } => {
@@ -418,6 +434,22 @@ impl Codegen {
                             dst: X86Operand::Stack(dst_off),
                         });
                     }
+                    //shift count must be an immediate or %cl (CX)
+                    X86Instruction::Binary {
+                        op: op @ (X86BinaryOp::Sal | X86BinaryOp::Sar),
+                        src,
+                        dst,
+                    } if !matches!(src, X86Operand::Imm(_) | X86Operand::Reg(X86Reg::CX)) => {
+                        final_instructions.push(X86Instruction::Mov {
+                            src,
+                            dst: X86Operand::Reg(X86Reg::CX),
+                        });
+                        final_instructions.push(X86Instruction::Binary {
+                            op,
+                            src: X86Operand::Reg(X86Reg::CX),
+                            dst,
+                        });
+                    }
                     other => final_instructions.push(other),
                 }
             }
@@ -491,6 +523,18 @@ impl Codegen {
                             X86BinaryOp::Add => "addl",
                             X86BinaryOp::Sub => "subl",
                             X86BinaryOp::Mul => "imull",
+                            X86BinaryOp::And => "andl",
+                            X86BinaryOp::Or => "orl",
+                            X86BinaryOp::Xor => "xorl",
+                            X86BinaryOp::Sal => "sall",
+                            X86BinaryOp::Sar => "sarl",
+                        };
+                        let src_str = if matches!(op, X86BinaryOp::Sal | X86BinaryOp::Sar)
+                            && matches!(src, X86Operand::Reg(X86Reg::CX))
+                        {
+                            "%cl".to_string()
+                        } else {
+                            Self::format_operand(src)
                         };
                         writeln!(
                             out,
@@ -534,6 +578,7 @@ impl Codegen {
         match op {
             X86Operand::Imm(val) => format!("${val}"),
             X86Operand::Reg(X86Reg::AX) => "%eax".to_string(),
+            X86Operand::Reg(X86Reg::CX) => "%ecx".to_string(),
             X86Operand::Reg(X86Reg::DX) => "%edx".to_string(),
             X86Operand::Reg(X86Reg::R10) => "%r10d".to_string(),
             X86Operand::Reg(X86Reg::R11) => "%r11d".to_string(),
