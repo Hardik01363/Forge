@@ -64,6 +64,13 @@ pub enum TokenKind {
     Colon,    //:
     Eof,
 
+    //bitwise and shift operators
+    Amp,            //&
+    Pipe,           //|
+    Caret,          //^
+    LessLess,       //<<
+    GreaterGreater, //>>
+
     //relational and logical operators
     Less,         //<
     LessEqual,    //<=
@@ -381,6 +388,7 @@ impl<'a> Iterator for Lexer<'a> {
             b'~' => TokenKind::Tilde,
             b'?' => TokenKind::Question,
             b':' => TokenKind::Colon,
+            b'^' => TokenKind::Caret,
             //bang handled in the check for != below in the b'!' part
             //identifiers cant start with a digit, but, can contain a digit later on in the name.
             //Thus, this match branch doesnt trigger when the first char encountered is a digit,
@@ -543,6 +551,9 @@ impl<'a> Iterator for Lexer<'a> {
                 if self.peek() == Some(b'=') {
                     self.advance();
                     TokenKind::LessEqual
+                } else if self.peek() == Some(b'<') {
+                    self.advance();
+                    TokenKind::LessLess
                 } else {
                     TokenKind::Less
                 }
@@ -551,6 +562,9 @@ impl<'a> Iterator for Lexer<'a> {
                 if self.peek() == Some(b'=') {
                     self.advance();
                     TokenKind::GreaterEqual
+                } else if self.peek() == Some(b'>') {
+                    self.advance();
+                    TokenKind::GreaterGreater
                 } else {
                     TokenKind::Greater
                 }
@@ -576,13 +590,7 @@ impl<'a> Iterator for Lexer<'a> {
                     self.advance();
                     TokenKind::AmpAmp
                 } else {
-                    return Some(Err(LexError {
-                        message: "bitwise '&' not yet supported".to_string(),
-                        span: Span {
-                            start,
-                            end: self.pos,
-                        },
-                    }));
+                    TokenKind::Amp
                 }
             }
             b'|' => {
@@ -590,13 +598,7 @@ impl<'a> Iterator for Lexer<'a> {
                     self.advance();
                     TokenKind::PipePipe
                 } else {
-                    return Some(Err(LexError {
-                        message: "bitwise '|' not yet supported".to_string(),
-                        span: Span {
-                            start,
-                            end: self.pos,
-                        },
-                    }));
+                    TokenKind::Pipe
                 }
             }
             _ => {
@@ -1060,6 +1062,24 @@ mod tests {
                 TokenKind::Goto,
                 TokenKind::Question,
                 TokenKind::Colon,
+                TokenKind::Eof,
+            ]
+        );
+    }
+
+    #[test]
+    fn bitwise_and_shift_operators_are_lexed() {
+        let kinds: Vec<TokenKind> = Lexer::new("& | ^ << >>")
+            .map(|t| t.unwrap().kind)
+            .collect();
+        assert_eq!(
+            kinds,
+            vec![
+                TokenKind::Amp,
+                TokenKind::Pipe,
+                TokenKind::Caret,
+                TokenKind::LessLess,
+                TokenKind::GreaterGreater,
                 TokenKind::Eof,
             ]
         );
