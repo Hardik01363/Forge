@@ -29,6 +29,11 @@ pub enum BinaryOp {
     Multiply,       // *
     Divide,         // /
     Modulo,         // %
+    BitwiseAnd,     //&
+    BitwiseOr,      //|
+    BitwiseXor,     //^
+    ShiftLeft,      //<<
+    ShiftRight,     //>>
     Equal,          // ==
     NotEqual,       // !=
     LessThan,       // <
@@ -47,6 +52,11 @@ impl fmt::Display for BinaryOp {
             BinaryOp::Multiply => write!(f, "*"),
             BinaryOp::Divide => write!(f, "/"),
             BinaryOp::Modulo => write!(f, "%"),
+            BinaryOp::BitwiseAnd => write!(f, "&"),
+            BinaryOp::BitwiseOr => write!(f, "|"),
+            BinaryOp::BitwiseXor => write!(f, "^"),
+            BinaryOp::ShiftLeft => write!(f, "<<"),
+            BinaryOp::ShiftRight => write!(f, ">>"),
             BinaryOp::Equal => write!(f, "=="),
             BinaryOp::NotEqual => write!(f, "!="),
             BinaryOp::LessThan => write!(f, "<"),
