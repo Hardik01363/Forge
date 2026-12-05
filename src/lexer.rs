@@ -80,6 +80,20 @@ pub enum TokenKind {
     BangEqual,    // !=
     AmpAmp,       //&&
     PipePipe,     //||
+
+    //compound assignment & increment/decrement
+    PlusPlus,            //++
+    MinusMinus,          //--
+    PlusEqual,           //+=
+    MinusEqual,          //-=
+    StarEqual,           //*=
+    SlashEqual,          // /=
+    PercentEqual,        //%=
+    AmpEqual,            //&=
+    PipeEqual,           //|=
+    CaretEqual,          //^=
+    LessLessEqual,       //<<=
+    GreaterGreaterEqual, //>>=
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -380,15 +394,63 @@ impl<'a> Iterator for Lexer<'a> {
             b'{' => TokenKind::OpenBrace,
             b'}' => TokenKind::CloseBrace,
             b';' => TokenKind::Semicolon,
-            b'+' => TokenKind::Plus,
-            b'-' => TokenKind::Minus,
-            b'*' => TokenKind::Star,
-            b'/' => TokenKind::Slash,
-            b'%' => TokenKind::Percent,
+            b'+' => {
+                if self.peek() == Some(b'+') {
+                    self.advance();
+                    TokenKind::PlusPlus
+                } else if self.peek() == Some(b'=') {
+                    self.advance();
+                    TokenKind::PlusEqual
+                } else {
+                    TokenKind::Plus
+                }
+            }
+            b'-' => {
+                if self.peek() == Some(b'-') {
+                    self.advance();
+                    TokenKind::MinusMinus
+                } else if self.peek() == Some(b'=') {
+                    self.advance();
+                    TokenKind::MinusEqual
+                } else {
+                    TokenKind::Minus
+                }
+            }
+            b'*' => {
+                if self.peek() == Some(b'=') {
+                    self.advance();
+                    TokenKind::StarEqual
+                } else {
+                    TokenKind::Star
+                }
+            }
+            b'/' => {
+                if self.peek() == Some(b'=') {
+                    self.advance();
+                    TokenKind::SlashEqual
+                } else {
+                    TokenKind::Slash
+                }
+            }
+            b'%' => {
+                if self.peek() == Some(b'=') {
+                    self.advance();
+                    TokenKind::PercentEqual
+                } else {
+                    TokenKind::Percent
+                }
+            }
             b'~' => TokenKind::Tilde,
             b'?' => TokenKind::Question,
             b':' => TokenKind::Colon,
-            b'^' => TokenKind::Caret,
+            b'^' => {
+                if self.peek() == Some(b'=') {
+                    self.advance();
+                    TokenKind::CaretEqual
+                } else {
+                    TokenKind::Caret
+                }
+            }
             //bang handled in the check for != below in the b'!' part
             //identifiers cant start with a digit, but, can contain a digit later on in the name.
             //Thus, this match branch doesnt trigger when the first char encountered is a digit,
@@ -553,7 +615,12 @@ impl<'a> Iterator for Lexer<'a> {
                     TokenKind::LessEqual
                 } else if self.peek() == Some(b'<') {
                     self.advance();
-                    TokenKind::LessLess
+                    if self.peek() == Some(b'=') {
+                        self.advance();
+                        TokenKind::LessLessEqual
+                    } else {
+                        TokenKind::LessLess
+                    }
                 } else {
                     TokenKind::Less
                 }
@@ -564,7 +631,12 @@ impl<'a> Iterator for Lexer<'a> {
                     TokenKind::GreaterEqual
                 } else if self.peek() == Some(b'>') {
                     self.advance();
-                    TokenKind::GreaterGreater
+                    if self.peek() == Some(b'=') {
+                        self.advance();
+                        TokenKind::GreaterGreaterEqual
+                    } else {
+                        TokenKind::GreaterGreater
+                    }
                 } else {
                     TokenKind::Greater
                 }
@@ -589,6 +661,9 @@ impl<'a> Iterator for Lexer<'a> {
                 if self.peek() == Some(b'&') {
                     self.advance();
                     TokenKind::AmpAmp
+                } else if self.peek() == Some(b'=') {
+                    self.advance();
+                    TokenKind::AmpEqual
                 } else {
                     TokenKind::Amp
                 }
@@ -597,6 +672,9 @@ impl<'a> Iterator for Lexer<'a> {
                 if self.peek() == Some(b'|') {
                     self.advance();
                     TokenKind::PipePipe
+                } else if self.peek() == Some(b'=') {
+                    self.advance();
+                    TokenKind::PipeEqual
                 } else {
                     TokenKind::Pipe
                 }
