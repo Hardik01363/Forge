@@ -1,6 +1,6 @@
 use crate::ast::{
-    AstArena, BinaryOp, BlockItem, Declaration, ExprId, ExprKind, FunctionDeclaration, Program,
-    Statement, UnaryOp,
+    AstArena, BinaryOp, BlockItem, Declaration, ExprId, ExprKind, FunctionDeclaration, IncrOp,
+    Program, Statement, UnaryOp,
 };
 
 use crate::lexer::{LexError, Lexer, Span, Token, TokenKind};
@@ -30,7 +30,15 @@ impl From<LexError> for ParseError {
 //returns the prefix binding power for unary operators.
 fn prefix_binding_power(op: &TokenKind) -> Option<((), u8)> {
     match op {
-        TokenKind::Minus | TokenKind::Tilde | TokenKind::Bang => Some(((), 25)),
+        TokenKind::Minus | TokenKind::Tilde | TokenKind::Bang
+        | TokenKind::PlusPlus | TokenKind::MinusMinus => Some(((), 25)),
+        _ => None,
+    }
+}
+
+fn postfix_binding_power(op: &TokenKind) -> Option<(u8, ())> {
+    match op {
+        TokenKind::PlusPlus | TokenKind::MinusMinus => Some((27, ())),
         _ => None,
     }
 }
@@ -51,7 +59,17 @@ fn infix_binding_power(op: &TokenKind) -> Option<(u8, u8)> {
         TokenKind::AmpAmp => Some((7, 8)),
         TokenKind::PipePipe => Some((5, 6)),
         TokenKind::Question => Some((4, 3)),
-        TokenKind::Equal => Some((2, 1)),
+        TokenKind::Equal
+        | TokenKind::PlusEqual
+        | TokenKind::MinusEqual
+        | TokenKind::StarEqual
+        | TokenKind::SlashEqual
+        | TokenKind::PercentEqual
+        | TokenKind::AmpEqual
+        | TokenKind::PipeEqual
+        | TokenKind::CaretEqual
+        | TokenKind::LessLessEqual
+        | TokenKind::GreaterGreaterEqual => Some((2, 1)),
         _ => None,
     }
 }
@@ -167,24 +185,41 @@ impl<'a> Parser<'a> {
             op => {
                 if let Some(((), r_bp)) = prefix_binding_power(&op) {
                     let rhs = self.parse_expr_bp(r_bp)?;
-                    let unary_op = match op {
-                        TokenKind::Minus => UnaryOp::Negate,
-                        TokenKind::Tilde => UnaryOp::Complement,
-                        TokenKind::Bang => UnaryOp::Not,
-                        _ => unreachable!(),
-                    };
                     let rhs_span = self.arena[rhs].span;
                     let span = Span {
                         start: token.span.start,
                         end: rhs_span.end,
                     };
-                    self.arena.alloc(
-                        ExprKind::Unary {
-                            op: unary_op,
+                    match op {
+                        TokenKind::PlusPlus => self.arena.alloc(
+                        ExprKind::PrefixIncr {
+                            op: IncrOp::Increment,
                             operand: rhs,
                         },
                         span,
-                    )
+                    ),
+                    TokenKind::MinusMinus => self.arena.alloc(
+                        ExprKind::PrefixIncr {
+                            op: IncrOp::Decrement,
+                            operand: rhs,
+                        },
+                        span,
+                    ),
+                    _ => {
+                        let unary_op = match op {
+                            TokenKind::Minus => UnaryOp::Negate,
+                            TokenKind::Tilde => UnaryOp::Complement,
+                            TokenKind::Bang => UnaryOp::Not,
+                            _ => unreachable!(),
+                        };
+                        self.arena.alloc(
+                            ExprKind::Unary {
+                                op: unary_op,
+                                operand: rhs,
+                            },
+                            span,
+                        )
+                    }
                 } else {
                     return Err(ParseError {
                         message: format!("unexpected token in expression: {op:?}"),
@@ -196,6 +231,32 @@ impl<'a> Parser<'a> {
 
         loop {
             let next_op = self.peek_kind()?.clone();
+
+            if let Some((l_bp, ())) = postfix_binding_power(&next_op) {
+            if l_bp < min_bp {
+                break;
+            }
+            let op_token = self.advance()?;
+            let incr_op = match op_token.kind {
+                TokenKind::PlusPlus => IncrOp::Increment,
+                TokenKind::MinusMinus => IncrOp::Decrement,
+                _ => unreachable!(),
+            };
+            let lhs_span = self.arena[lhs].span;
+            let span = Span {
+                start: lhs_span.start,
+                end: op_token.span.end,
+            };
+            lhs = self.arena.alloc(
+                ExprKind::PostfixIncr {
+                    op: incr_op,
+                    operand: lhs,
+                },
+                span,
+            );
+            continue;
+            }
+
             if let Some((l_bp, r_bp)) = infix_binding_power(&next_op) {
                 if l_bp < min_bp {
                     break;
@@ -232,6 +293,27 @@ impl<'a> Parser<'a> {
                 lhs = if op_token.kind == TokenKind::Equal {
                     self.arena.alloc(
                         ExprKind::Assignment {
+                            left: lhs,
+                            right: rhs,
+                        },
+                        span,
+                    )
+                } else if let Some(compound_op) = match op_token.kind {
+                    TokenKind::PlusEqual => Some(BinaryOp::Add),
+                    TokenKind::MinusEqual => Some(BinaryOp::Subtract),
+                    TokenKind::StarEqual => Some(BinaryOp::Multiply),
+                    TokenKind::SlashEqual => Some(BinaryOp::Divide),
+                    TokenKind::PercentEqual => Some(BinaryOp::Modulo),
+                    TokenKind::AmpEqual => Some(BinaryOp::BitwiseAnd),
+                    TokenKind::PipeEqual => Some(BinaryOp::BitwiseOr),
+                    TokenKind::CaretEqual => Some(BinaryOp::BitwiseXor),
+                    TokenKind::LessLessEqual => Some(BinaryOp::ShiftLeft),
+                    TokenKind::GreaterGreaterEqual => Some(BinaryOp::ShiftRight),
+                    _ => None,
+                } {
+                    self.arena.alloc(
+                        ExprKind::CompoundAssignment {
+                            op: compound_op,
                             left: lhs,
                             right: rhs,
                         },
