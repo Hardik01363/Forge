@@ -172,6 +172,25 @@ impl<'a> Resolver<'a> {
                 self.resolve_expr(then_expr)?;
                 self.resolve_expr(else_expr)
             }
+            ExprKind::CompoundAssignment { left, right, .. } => {
+                if !self.is_lvalue(left) {
+                    return Err(SemanticError {
+                        message: "invalid lvalue in compound assignment".to_string(),
+                        span: self.arena[left].span,
+                    });
+                }
+                self.resolve_expr(left)?;
+                self.resolve_expr(right)
+            }
+            ExprKind::PrefixIncr { operand, .. } | ExprKind::PostfixIncr { operand, .. } => {
+                if !self.is_lvalue(operand) {
+                    return Err(SemanticError {
+                        message: "invalid lvalue in increment/decrement".to_string(),
+                        span: self.arena[operand].span,
+                    });
+                }
+                self.resolve_expr(operand)
+            }
         }
     }
 }
