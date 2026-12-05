@@ -1,4 +1,6 @@
-use crate::ast::{AstArena, BinaryOp, BlockItem, ExprId, ExprKind, Program, Statement, UnaryOp};
+use crate::ast::{
+    AstArena, BinaryOp, BlockItem, ExprId, ExprKind, IncrOp, Program, Statement, UnaryOp,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Val {
@@ -310,6 +312,51 @@ impl<'a> IrLowerer<'a> {
 
                 self.instructions.push(Instruction::Label(end_label));
                 dst
+            }
+            ExprKind::CompoundAssignment { op, left, right } => {
+                let target_name = self.extract_lvalue_name(*left);
+                let rhs_val = self.lower_expr(*right);
+                let dst = Val::Var(target_name);
+                self.instructions.push(Instruction::Binary {
+                    op: IrBinaryOp::from(*op),
+                    left: dst.clone(),
+                    right: rhs_val,
+                    dst: dst.clone(),
+                });
+                dst
+            }
+            ExprKind::PrefixIncr { op, operand } => {
+                let target = Val::Var(self.extract_lvalue_name(*operand));
+                let bin_op = match op {
+                    IncrOp::Increment => IrBinaryOp::Add,
+                    IncrOp::Decrement => IrBinaryOp::Subtract,
+                };
+                self.instructions.push(Instruction::Binary {
+                    op: bin_op,
+                    left: target.clone(),
+                    right: Val::Constant(1),
+                    dst: target.clone(),
+                });
+                target
+            }
+            ExprKind::PostfixIncr { op, operand } => {
+                let target = Val::Var(self.extract_lvalue_name(*operand));
+                let old_val = self.make_temporary();
+                self.instructions.push(Instruction::Copy {
+                    src: target.clone(),
+                    dst: old_val.clone(),
+                });
+                let bin_op = match op {
+                    IncrOp::Increment => IrBinaryOp::Add,
+                    IncrOp::Decrement => IrBinaryOp::Subtract,
+                };
+                self.instructions.push(Instruction::Binary {
+                    op: bin_op,
+                    left: target.clone(),
+                    right: Val::Constant(1),
+                    dst: target,
+                });
+                old_val
             }
             ExprKind::Float(_) => todo!("will implement floating point lowering later :D"),
         }
