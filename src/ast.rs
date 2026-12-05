@@ -69,6 +69,21 @@ impl fmt::Display for BinaryOp {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IncrOp {
+    Increment, //++
+    Decrement, //--
+}
+
+impl fmt::Display for IncrOp {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            IncrOp::Increment => write!(f, "++"),
+            IncrOp::Decrement => write!(f, "--"),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Statement {
     Return(ExprId),     //return <expr>;
@@ -134,6 +149,19 @@ pub enum ExprKind {
         condition: ExprId,
         then_expr: ExprId,
         else_expr: ExprId,
+    },
+    CompoundAssignment {
+        op: BinaryOp,
+        left: ExprId,
+        right: ExprId,
+    },
+    PrefixIncr {
+        op: IncrOp,
+        operand: ExprId,
+    },
+    PostfixIncr {
+        op: IncrOp,
+        operand: ExprId,
     },
 }
 
@@ -224,6 +252,19 @@ impl AstArena {
                 self.format_node(*condition, indent + 1, out);
                 self.format_node(*then_expr, indent + 1, out);
                 self.format_node(*else_expr, indent + 1, out);
+            }
+            ExprKind::CompoundAssignment { op, left, right } => {
+                out.push_str(&format!("{pad}CompoundAssignOperator '{op}='\n"));
+                self.format_node(*left, indent + 1, out);
+                self.format_node(*right, indent + 1, out);
+            }
+            ExprKind::PrefixIncr { op, operand } => {
+                out.push_str(&format!("{pad}PrefixIncr '{op}'\n"));
+                self.format_node(*operand, indent + 1, out);
+            }
+            ExprKind::PostfixIncr { op, operand } => {
+                out.push_str(&format!("{pad}PostfixIncr '{op}'\n"));
+                self.format_node(*operand, indent + 1, out);
             }
         }
     }
