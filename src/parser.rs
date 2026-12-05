@@ -30,8 +30,11 @@ impl From<LexError> for ParseError {
 //returns the prefix binding power for unary operators.
 fn prefix_binding_power(op: &TokenKind) -> Option<((), u8)> {
     match op {
-        TokenKind::Minus | TokenKind::Tilde | TokenKind::Bang
-        | TokenKind::PlusPlus | TokenKind::MinusMinus => Some(((), 25)),
+        TokenKind::Minus
+        | TokenKind::Tilde
+        | TokenKind::Bang
+        | TokenKind::PlusPlus
+        | TokenKind::MinusMinus => Some(((), 25)),
         _ => None,
     }
 }
@@ -192,33 +195,34 @@ impl<'a> Parser<'a> {
                     };
                     match op {
                         TokenKind::PlusPlus => self.arena.alloc(
-                        ExprKind::PrefixIncr {
-                            op: IncrOp::Increment,
-                            operand: rhs,
-                        },
-                        span,
-                    ),
-                    TokenKind::MinusMinus => self.arena.alloc(
-                        ExprKind::PrefixIncr {
-                            op: IncrOp::Decrement,
-                            operand: rhs,
-                        },
-                        span,
-                    ),
-                    _ => {
-                        let unary_op = match op {
-                            TokenKind::Minus => UnaryOp::Negate,
-                            TokenKind::Tilde => UnaryOp::Complement,
-                            TokenKind::Bang => UnaryOp::Not,
-                            _ => unreachable!(),
-                        };
-                        self.arena.alloc(
-                            ExprKind::Unary {
-                                op: unary_op,
+                            ExprKind::PrefixIncr {
+                                op: IncrOp::Increment,
                                 operand: rhs,
                             },
                             span,
-                        )
+                        ),
+                        TokenKind::MinusMinus => self.arena.alloc(
+                            ExprKind::PrefixIncr {
+                                op: IncrOp::Decrement,
+                                operand: rhs,
+                            },
+                            span,
+                        ),
+                        _ => {
+                            let unary_op = match op {
+                                TokenKind::Minus => UnaryOp::Negate,
+                                TokenKind::Tilde => UnaryOp::Complement,
+                                TokenKind::Bang => UnaryOp::Not,
+                                _ => unreachable!(),
+                            };
+                            self.arena.alloc(
+                                ExprKind::Unary {
+                                    op: unary_op,
+                                    operand: rhs,
+                                },
+                                span,
+                            )
+                        }
                     }
                 } else {
                     return Err(ParseError {
@@ -233,28 +237,28 @@ impl<'a> Parser<'a> {
             let next_op = self.peek_kind()?.clone();
 
             if let Some((l_bp, ())) = postfix_binding_power(&next_op) {
-            if l_bp < min_bp {
-                break;
-            }
-            let op_token = self.advance()?;
-            let incr_op = match op_token.kind {
-                TokenKind::PlusPlus => IncrOp::Increment,
-                TokenKind::MinusMinus => IncrOp::Decrement,
-                _ => unreachable!(),
-            };
-            let lhs_span = self.arena[lhs].span;
-            let span = Span {
-                start: lhs_span.start,
-                end: op_token.span.end,
-            };
-            lhs = self.arena.alloc(
-                ExprKind::PostfixIncr {
-                    op: incr_op,
-                    operand: lhs,
-                },
-                span,
-            );
-            continue;
+                if l_bp < min_bp {
+                    break;
+                }
+                let op_token = self.advance()?;
+                let incr_op = match op_token.kind {
+                    TokenKind::PlusPlus => IncrOp::Increment,
+                    TokenKind::MinusMinus => IncrOp::Decrement,
+                    _ => unreachable!(),
+                };
+                let lhs_span = self.arena[lhs].span;
+                let span = Span {
+                    start: lhs_span.start,
+                    end: op_token.span.end,
+                };
+                lhs = self.arena.alloc(
+                    ExprKind::PostfixIncr {
+                        op: incr_op,
+                        operand: lhs,
+                    },
+                    span,
+                );
+                continue;
             }
 
             if let Some((l_bp, r_bp)) = infix_binding_power(&next_op) {

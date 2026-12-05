@@ -545,7 +545,7 @@ impl Codegen {
                             out,
                             "    {} {}, {}",
                             op_str,
-                            Self::format_operand(src),
+                            src_str,
                             Self::format_operand(dst)
                         )
                         .unwrap();
