@@ -164,3 +164,27 @@ A dedicated semantic validation pass runs between parsing and IR lowering (`--va
 ### TAC Lowering & Implicit Return
 - Assignments evaluate the right-hand side first, emit `Instruction::Copy`, and yield the target variable so assignments compose inside larger expressions.
 - Functions without a trailing `return` automatically emit `Return(Constant(0))` per C99/C23 `main` semantics.
+
+---
+
+## Bitwise Ops, Compound Assignment, `++`/`--`, Conditionals, and `goto`
+
+### Parser Upgrades (`src/parser.rs`)
+- **2-Token Lookahead (`VecDeque`):** Replaced single-token `peek_token` with a `VecDeque` lookahead buffer (`peek_kind_at(idx)`), enabling disambiguation of labeled statements (`identifier : statement`) from expression statements without backtracking.
+- **Postfix & Ternary Pratt Extensions:**
+  - Added `postfix_binding_power` (`27`) for postfix `++` / `--`, binding tighter than prefix unary (`25`) so expressions like `*p++` group correctly.
+  - Added right-associative ternary `? :` at `(4, 3)` above assignment `(2, 1)` and below `||` `(5, 6)`; the middle branch parses at binding power `0` between `?` and `:`.
+- **Dangling `else`:** `parse_statement` greedily consumes an optional `else` immediately after the `then` branch, binding every `else` to the nearest enclosing `if`.
+
+### Semantic Validation (`src/resolve.rs`)
+- **Compound Assignments & `++`/`--`:** Enforces modifiable lvalue checks on the target of `+=`, `-=`, etc., and prefix/postfix `++`/`--`.
+- **Function-Scoped `goto` Labels:** Maintains a `label_map` separate from `variable_map` (preserving C's distinct label/variable namespaces) and a `pending_gotos` list checked at the end of each function so both forward and backward jumps validate in one pass. User labels are namespaced as `.Luser.<fn>.<label>` to avoid colliding with compiler-generated labels.
+
+### TAC & x86-64 Codegen Details (`src/ir.rs`, `src/codegen.rs`)
+- **Evaluation Semantics:**
+  - Compound assignments (`a += b`) evaluate the target lvalue once and emit `Binary` directly into `dst` rather than desugaring in the parser.
+  - Prefix `++x` updates `x` and yields the new value; postfix `x++` copies `x` to a fresh temporary before incrementing and yields the saved value.
+  - Ternary `cond ? e1 : e2` lowers with `JumpIfZero` and labels so only the taken branch is evaluated.
+- **x86-64 Bitwise & Shift Hardware Rules:**
+  - `andl`, `orl`, and `xorl` follow the same memory-to-memory fixup via `%r10d` as `addl`/`subl`.
+  - `sall` (`<<`) and arithmetic `sarl` (`>>`) require the shift count to be either an immediate or the 8-bit `%cl` register; non-immediate shift counts are moved into `%ecx` (`X86Reg::CX`) during the fixup pass and formatted as `%cl`.
