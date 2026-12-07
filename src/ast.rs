@@ -99,6 +99,7 @@ pub enum Statement {
         statement: Box<Statement>,
     },
     Null, //; (empty statement, just a semicolon)
+    Compound(Vec<BlockItem>),
 }
 
 #[derive(Debug, Clone, PartialEq)]

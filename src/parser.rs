@@ -398,21 +398,28 @@ impl<'a> Parser<'a> {
         self.expect(&TokenKind::OpenParen)?;
         self.expect(&TokenKind::Void)?;
         self.expect(&TokenKind::CloseParen)?;
-        self.expect(&TokenKind::OpenBrace)?;
 
-        let mut body = Vec::new();
-        while !matches!(self.peek_kind()?, TokenKind::CloseBrace | TokenKind::Eof) {
-            body.push(self.parse_block_item()?);
-        }
-
-        let close_brace = self.expect(&TokenKind::CloseBrace)?;
-
+        let (body, block_span) = self.parse_block()?;
         let span = Span {
             start: start_span.start,
-            end: close_brace.span.end,
+            end: block_span.end,
         };
-
         Ok(FunctionDeclaration { name, body, span })
+    }
+
+    //<block> ::= "{" { <block-item> } "}"
+    fn parse_block(&mut self) -> Result<(Vec<BlockItem>, Span), ParseError> {
+        let open = self.expect(&TokenKind::OpenBrace)?;
+        let mut items = Vec::new();
+        while !matches!(self.peek_kind()?, TokenKind::CloseBrace | TokenKind::Eof) {
+            items.push(self.parse_block_item()?);
+        }
+        let close = self.expect(&TokenKind::CloseBrace)?;
+        let span = Span {
+            start: open.span.start,
+            end: close.span.end,
+        };
+        Ok((items, span))
     }
 
     //<block-item> ::= <declaration> | <statement>
@@ -521,6 +528,10 @@ impl<'a> Parser<'a> {
             TokenKind::Semicolon => {
                 self.advance()?;
                 Ok(Statement::Null)
+            }
+            TokenKind::OpenBrace => {
+                let (items, _) = self.parse_block()?;
+                Ok(Statement::Compound(items))
             }
             _ => {
                 let expr = self.parse_expression()?;
