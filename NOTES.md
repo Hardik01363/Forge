@@ -188,3 +188,19 @@ A dedicated semantic validation pass runs between parsing and IR lowering (`--va
 - **x86-64 Bitwise & Shift Hardware Rules:**
   - `andl`, `orl`, and `xorl` follow the same memory-to-memory fixup via `%r10d` as `addl`/`subl`.
   - `sall` (`<<`) and arithmetic `sarl` (`>>`) require the shift count to be either an immediate or the 8-bit `%cl` register; non-immediate shift counts are moved into `%ecx` (`X86Reg::CX`) during the fixup pass and formatted as `%cl`.
+
+---
+
+## Compound Statements & Lexical Block Scoping (`src/ast.rs`, `src/parser.rs`, `src/resolve.rs`)
+
+### Unified Block Parsing
+- `Statement::Compound(Vec<BlockItem>)` models `{ ... }` blocks anywhere a statement is valid, sharing `parse_block` directly with function bodies.
+- Declarations and statements can appear interleaved inside any compound block per C99/C23 rules.
+
+### Scope-Stack Symbol Resolution (`Resolver`)
+- Replaced the flat `variable_map` with a lexical scope stack (`scopes: Vec<HashMap<String, String>>`):
+  - **Block entry (`{`):** pushes a fresh empty `HashMap`.
+  - **Block exit (`}`):** pops the top scope in $O(1)$ without cloning outer symbol tables.
+  - **Declaration check:** inspects only the innermost scope (`scopes.last()`), rejecting duplicate declarations in the same block while allowing inner blocks to shadow outer variables (`a` $\rightarrow$ `a.0`, inner `a` $\rightarrow$ `a.1`).
+  - **Variable lookup:** searches `scopes.iter().rev()` from innermost to outermost, resolving each identifier to its nearest enclosing binding.
+- `goto` labels remain function-scoped in `label_map`, independent of block nesting.
