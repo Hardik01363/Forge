@@ -12,7 +12,7 @@ pub struct SemanticError {
 pub struct Resolver<'a> {
     arena: &'a mut AstArena,
     function_name: String,
-    variable_map: HashMap<String, String>,
+    scopes: Vec<HashMap<String, String>>,
     label_map: HashMap<String, String>,
     pending_gotos: Vec<String>,
     counter: usize,
@@ -23,7 +23,7 @@ impl<'a> Resolver<'a> {
         Self {
             arena,
             function_name,
-            variable_map: HashMap::new(),
+            scopes: vec![HashMap::new()]
             label_map: HashMap::new(),
             pending_gotos: Vec::new(),
             counter: 0,
@@ -35,6 +35,19 @@ impl<'a> Resolver<'a> {
         let unique = format!("{name}.{}", self.counter);
         self.counter += 1;
         unique
+    }
+
+    fn lookup_var(&self, name: &str) -> Option<&String> {
+        self.scopes.iter().rev().find_map(|scope| scope.get(name))
+    }
+
+    fn resolve_block(&mut self, items: &mut [BlockItem]) -> Result<(), SemanticError> {
+        self.scopes.push(HashMap::new());
+        for item in items {
+            self.resolve_block_item(item)?;
+        }
+        self.scopes.pop();
+        Ok(())
     }
 
     //resolves all variables and validates semantics across a parsed program.
@@ -64,7 +77,8 @@ impl<'a> Resolver<'a> {
     }
 
     fn resolve_declaration(&mut self, decl: &mut Declaration) -> Result<(), SemanticError> {
-        if self.variable_map.contains_key(&decl.name) {
+        let current_scope = self.scopes.last().expect("at least one active scope");
+        if current_scope.contains_key(&decl.name) {
             return Err(SemanticError {
                 message: format!("duplicate declaration of variable '{}'", decl.name),
                 span: decl.span,
@@ -72,7 +86,9 @@ impl<'a> Resolver<'a> {
         }
 
         let unique_name = self.make_unique_name(&decl.name);
-        self.variable_map
+        self.scopes
+            .last_mut()
+            .expect("at least one active scope")
             .insert(decl.name.clone(), unique_name.clone());
         decl.name = unique_name;
 
@@ -118,6 +134,7 @@ impl<'a> Resolver<'a> {
                 Ok(())
             }
             Statement::Null => Ok(()),
+            Statement::Compound(items) => self.resolve_block(items),
         }
     }
 
@@ -137,8 +154,8 @@ impl<'a> Resolver<'a> {
         match kind {
             ExprKind::Integer(_) | ExprKind::Float(_) => Ok(()),
             ExprKind::Identifier(name) => {
-                if let Some(unique_name) = self.variable_map.get(&name) {
-                    self.arena[expr_id].kind = ExprKind::Identifier(unique_name.clone());
+                if let Some(unique_name) = self.lookup_var(&name).cloned() {
+                    self.arena[expr_id].kind = ExprKind::Identifier(unique_name);
                     Ok(())
                 } else {
                     Err(SemanticError {
@@ -276,5 +293,28 @@ mod tests {
         let mut parsed = Parser::parse_program(src).unwrap();
         let err = Resolver::resolve_program(&mut parsed).unwrap_err();
         assert!(err.message.contains("undeclared label 'missing'"));
+    }
+
+    #[test]
+    fn allows_shadowing_in_nested_compound_block() {
+        let src = "int main(void) { int a = 1; { int a = 2; } return a; }";
+        let mut parsed = Parser::parse_program(src).unwrap();
+        Resolver::resolve_program(&mut parsed).unwrap();
+
+        //outer 'a' is a.0, inner 'a' is a.1, return uses outer a.0
+        match &parsed.program.function.body[2] {
+            BlockItem::Statement(Statement::Return(expr_id)) => {
+                assert_eq!(parsed.arena[*expr_id].kind, ExprKind::Identifier("a.0".to_string()));
+            }
+            other => panic!("expected Return, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn inner_block_variable_not_visible_outside() {
+        let src = "int main(void) { { int a = 2; } return a; }";
+        let mut parsed = Parser::parse_program(src).unwrap();
+        let err = Resolver::resolve_program(&mut parsed).unwrap_err();
+        assert!(err.message.contains("undeclared variable 'a'"));
     }
 }
