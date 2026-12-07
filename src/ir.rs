@@ -362,6 +362,21 @@ impl<'a> IrLowerer<'a> {
         }
     }
 
+    fn lower_block_item(&mut self, item: &BlockItem) {
+        match item {
+            BlockItem::Declaration(decl) => {
+                if let Some(init_id) = decl.init {
+                    let init_val = self.lower_expr(init_id);
+                    self.instructions.push(Instruction::Copy {
+                        src: init_val,
+                        dst: Val::Var(decl.name.clone()),
+                    });
+                }
+            }
+            BlockItem::Statement(stmt) => self.lower_statement(stmt),
+        }
+    }
+
     fn lower_statement(&mut self, stmt: &Statement) {
         match stmt {
             Statement::Return(expr_id) => {
@@ -409,6 +424,11 @@ impl<'a> IrLowerer<'a> {
                 self.lower_statement(statement);
             }
             Statement::Null => {}
+            Statement::Compound(items) => {
+                for item in items {
+                    self.lower_block_item(item);
+                }
+            }
         }
     }
 
@@ -417,18 +437,7 @@ impl<'a> IrLowerer<'a> {
         let mut lowerer = IrLowerer::new(arena);
 
         for item in &program.function.body {
-            match item {
-                BlockItem::Declaration(decl) => {
-                    if let Some(init_id) = decl.init {
-                        let init_val = lowerer.lower_expr(init_id);
-                        lowerer.instructions.push(Instruction::Copy {
-                            src: init_val,
-                            dst: Val::Var(decl.name.clone()),
-                        });
-                    }
-                }
-                BlockItem::Statement(stmt) => lowerer.lower_statement(stmt),
-            }
+            lowerer.lower_block_item(item);
         }
 
         //for C99/C23, falling off the end of main() implicitly returns 0

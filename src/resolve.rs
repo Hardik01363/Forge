@@ -23,7 +23,7 @@ impl<'a> Resolver<'a> {
         Self {
             arena,
             function_name,
-            scopes: vec![HashMap::new()]
+            scopes: vec![HashMap::new()],
             label_map: HashMap::new(),
             pending_gotos: Vec::new(),
             counter: 0,
@@ -304,7 +304,10 @@ mod tests {
         //outer 'a' is a.0, inner 'a' is a.1, return uses outer a.0
         match &parsed.program.function.body[2] {
             BlockItem::Statement(Statement::Return(expr_id)) => {
-                assert_eq!(parsed.arena[*expr_id].kind, ExprKind::Identifier("a.0".to_string()));
+                assert_eq!(
+                    parsed.arena[*expr_id].kind,
+                    ExprKind::Identifier("a.0".to_string())
+                );
             }
             other => panic!("expected Return, got {other:?}"),
         }
