@@ -85,6 +85,12 @@ impl fmt::Display for IncrOp {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub enum ForInit {
+    Declaration(Declaration),
+    Expression(Option<ExprId>),
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub enum Statement {
     Return(ExprId),     //return <expr>;
     Expression(ExprId), //<expr>;
@@ -92,6 +98,44 @@ pub enum Statement {
         condition: ExprId,
         then_branch: Box<Statement>,
         else_branch: Option<Box<Statement>>,
+    },
+    Break(Option<String>),
+    Continue(Option<String>),
+    While {
+        condition: ExprId,
+        body: Box<Statement>,
+        break_label: Option<String>,
+        continue_label: Option<String>,
+    },
+    DoWhile {
+        body: Box<Statement>,
+        condition: ExprId,
+        break_label: Option<String>,
+        continue_label: Option<String>,
+    },
+    For {
+        init: ForInit,
+        condition: Option<ExprId>,
+        post: Option<ExprId>,
+        body: Box<Statement>,
+        break_label: Option<String>,
+        continue_label: Option<String>,
+    },
+    Switch {
+        expr: ExprId,
+        body: Box<Statement>,
+        cases: Vec<(i64, String)>,
+        default_label: Option<String>,
+        break_label: Option<String>,
+    },
+    Case {
+        expr: ExprId,
+        label: Option<String>,
+        statement: Box<Statement>,
+    },
+    Default {
+        label: Option<String>,
+        statement: Box<Statement>,
     },
     Goto(String),
     Labeled {
