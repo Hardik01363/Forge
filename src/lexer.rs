@@ -33,6 +33,14 @@ pub enum TokenKind {
     If,
     Else,
     Goto,
+    While,
+    Do,
+    For,
+    Break,
+    Continue,
+    Switch,
+    Case,
+    Default,
 
     //names and literals (carry data)
     Identifier(String),
@@ -466,6 +474,14 @@ impl<'a> Iterator for Lexer<'a> {
                     "if" => TokenKind::If,
                     "else" => TokenKind::Else,
                     "goto" => TokenKind::Goto,
+                    "while" => TokenKind::While,
+                    "do" => TokenKind::Do,
+                    "for" => TokenKind::For,
+                    "break" => TokenKind::Break,
+                    "continue" => TokenKind::Continue,
+                    "switch" => TokenKind::Switch,
+                    "case" => TokenKind::Case,
+                    "default" => TokenKind::Default,
                     text => TokenKind::Identifier(text.to_string()),
                 }
             }
@@ -1156,6 +1172,28 @@ mod tests {
                 TokenKind::Caret,
                 TokenKind::LessLess,
                 TokenKind::GreaterGreater,
+                TokenKind::Eof,
+            ]
+        );
+    }
+
+    #[test]
+    fn loop_and_switch_keywords_are_lexed() {
+        let kinds: Vec<TokenKind> =
+            Lexer::new("while do for break continue switch case default")
+                .map(|t| t.unwrap().kind)
+                .collect();
+        assert_eq!(
+            kinds,
+            vec![
+                TokenKind::While,
+                TokenKind::Do,
+                TokenKind::For,
+                TokenKind::Break,
+                TokenKind::Continue,
+                TokenKind::Switch,
+                TokenKind::Case,
+                TokenKind::Default,
                 TokenKind::Eof,
             ]
         );
