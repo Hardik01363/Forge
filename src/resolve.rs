@@ -228,6 +228,154 @@ impl<'a> Resolver<'a> {
             }
             Statement::Null => Ok(()),
             Statement::Compound(items) => self.resolve_block(items),
+            Statement::Break(target) => {
+                let lbl = self.break_stack.last().cloned().ok_or_else(|| SemanticError {
+                    message: "'break' statement not within a loop or switch".to_string(),
+                    span: Span { start: 0, end: 0 },
+                })?;
+                *target = Some(lbl);
+                Ok(())
+            }
+            Statement::Continue(target) => {
+                let lbl = self
+                    .continue_stack
+                    .last()
+                    .cloned()
+                    .ok_or_else(|| SemanticError {
+                        message: "'continue' statement not within a loop".to_string(),
+                        span: Span { start: 0, end: 0 },
+                    })?;
+                *target = Some(lbl);
+                Ok(())
+            }
+            Statement::While {
+                condition,
+                body,
+                break_label,
+                continue_label,
+            } => {
+                self.resolve_expr(*condition)?;
+                let brk = self.make_control_label("while_break");
+                let cont = self.make_control_label("while_cont");
+                self.break_stack.push(brk.clone());
+                self.continue_stack.push(cont.clone());
+                self.resolve_statement(body)?;
+                self.continue_stack.pop();
+                self.break_stack.pop();
+                *break_label = Some(brk);
+                *continue_label = Some(cont);
+                Ok(())
+            }
+            Statement::DoWhile {
+                body,
+                condition,
+                break_label,
+                continue_label,
+            } => {
+                let brk = self.make_control_label("do_break");
+                let cont = self.make_control_label("do_cont");
+                self.break_stack.push(brk.clone());
+                self.continue_stack.push(cont.clone());
+                self.resolve_statement(body)?;
+                self.continue_stack.pop();
+                self.break_stack.pop();
+                self.resolve_expr(*condition)?;
+                *break_label = Some(brk);
+                *continue_label = Some(cont);
+                Ok(())
+            }
+            Statement::For {
+                init,
+                condition,
+                post,
+                body,
+                break_label,
+                continue_label,
+            } => {
+                self.scopes.push(HashMap::new());
+                match init {
+                    ForInit::Declaration(decl) => self.resolve_declaration(decl)?,
+                    ForInit::Expression(Some(expr_id)) => self.resolve_expr(*expr_id)?,
+                    ForInit::Expression(None) => {}
+                }
+                if let Some(cond_id) = condition {
+                    self.resolve_expr(*cond_id)?;
+                }
+                if let Some(post_id) = post {
+                    self.resolve_expr(*post_id)?;
+                }
+                let brk = self.make_control_label("for_break");
+                let cont = self.make_control_label("for_cont");
+                self.break_stack.push(brk.clone());
+                self.continue_stack.push(cont.clone());
+                self.resolve_statement(body)?;
+                self.continue_stack.pop();
+                self.break_stack.pop();
+                self.scopes.pop();
+                *break_label = Some(brk);
+                *continue_label = Some(cont);
+                Ok(())
+            }
+            Statement::Switch {
+                expr,
+                body,
+                cases,
+                default_label,
+                break_label,
+            } => {
+                self.resolve_expr(*expr)?;
+                let brk = self.make_control_label("switch_break");
+                self.break_stack.push(brk.clone());
+                self.switch_stack.push(SwitchContext {
+                    cases: Vec::new(),
+                    seen_values: HashSet::new(),
+                    default_label: None,
+                });
+                self.resolve_statement(body)?;
+                let ctx = self.switch_stack.pop().expect("switch context");
+                self.break_stack.pop();
+                *cases = ctx.cases;
+                *default_label = ctx.default_label;
+                *break_label = Some(brk);
+                Ok(())
+            }
+            Statement::Case {
+                expr,
+                label,
+                statement,
+            } => {
+                let val = self.eval_const_expr(*expr)?;
+                let case_lbl = self.make_control_label("case");
+                let ctx = self.switch_stack.last_mut().ok_or_else(|| SemanticError {
+                    message: "'case' statement not within a switch".to_string(),
+                    span: self.arena[*expr].span,
+                })?;
+                if !ctx.seen_values.insert(val) {
+                    return Err(SemanticError {
+                        message: format!("duplicate case value '{val}'"),
+                        span: self.arena[*expr].span,
+                    });
+                }
+                ctx.cases.push((val, case_lbl.clone()));
+                *label = Some(case_lbl);
+                self.resolve_statement(statement)
+            }
+            Statement::Default { label, statement } => {
+                let def_lbl = self.make_control_label("default");
+                let ctx = self.switch_stack.last_mut().ok_or_else(|| SemanticError {
+                    message: "'default' statement not within a switch".to_string(),
+                    span: Span { start: 0, end: 0 },
+                })?;
+                if ctx.default_label.is_some() {
+                    return Err(SemanticError {
+                        message: "multiple 'default' labels in one switch".to_string(),
+                        span: Span { start: 0, end: 0 },
+                    });
+                }
+                ctx.default_label = Some(def_lbl.clone());
+                *label = Some(def_lbl);
+                self.resolve_statement(statement)
+            }
         }
     }
 
@@ -412,5 +560,36 @@ mod tests {
         let mut parsed = Parser::parse_program(src).unwrap();
         let err = Resolver::resolve_program(&mut parsed).unwrap_err();
         assert!(err.message.contains("undeclared variable 'a'"));
+    }
+
+    #[test]
+    fn rejects_break_and_continue_outside_loop() {
+        let mut parsed = Parser::parse_program("int main(void) { break; return 0; }").unwrap();
+        assert!(Resolver::resolve_program(&mut parsed).is_err());
+
+        let mut parsed2 = Parser::parse_program("int main(void) { continue; return 0; }").unwrap();
+        assert!(Resolver::resolve_program(&mut parsed2).is_err());
+    }
+
+    #[test]
+    fn switch_allows_break_while_continue_targets_enclosing_loop() {
+        let src = "int main(void) { while (1) { switch (1) { case 1: continue; default: break; } } return 0; }";
+        let mut parsed = Parser::parse_program(src).unwrap();
+        assert!(Resolver::resolve_program(&mut parsed).is_ok());
+    }
+
+    #[test]
+    fn rejects_duplicate_case_and_non_constant_case() {
+        let mut dup = Parser::parse_program(
+            "int main(void) { switch (1) { case 1: break; case 1: break; } return 0; }",
+        )
+        .unwrap();
+        assert!(Resolver::resolve_program(&mut dup).is_err());
+
+        let mut non_const = Parser::parse_program(
+            "int main(void) { int x = 1; switch (1) { case x: break; } return 0; }",
+        )
+        .unwrap();
+        assert!(Resolver::resolve_program(&mut non_const).is_err());
     }
 }
