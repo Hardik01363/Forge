@@ -1,12 +1,20 @@
-use crate::ast::{AstArena, BlockItem, Declaration, ExprId, ExprKind, Statement};
+use crate::ast::{
+    AstArena, BinaryOp, BlockItem, Declaration, ExprId, ExprKind, ForInit, Statement, UnaryOp,
+};
 use crate::lexer::Span;
 use crate::parser::ParsedProgram;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SemanticError {
     pub message: String,
     pub span: Span,
+}
+
+struct SwitchContext {
+    cases: Vec<(i64, String)>,
+    seen_values: HashSet<i64>,
+    default_label: Option<String>,
 }
 
 pub struct Resolver<'a> {
@@ -15,6 +23,9 @@ pub struct Resolver<'a> {
     scopes: Vec<HashMap<String, String>>,
     label_map: HashMap<String, String>,
     pending_gotos: Vec<String>,
+    break_stack: Vec<String>,
+    continue_stack: Vec<String>,
+    switch_stack: Vec<SwitchContext>,
     counter: usize,
 }
 
@@ -26,6 +37,9 @@ impl<'a> Resolver<'a> {
             scopes: vec![HashMap::new()],
             label_map: HashMap::new(),
             pending_gotos: Vec::new(),
+            break_stack: Vec::new(),
+            continue_stack: Vec::new(),
+            switch_stack: Vec::new(),
             counter: 0,
         }
     }
@@ -37,8 +51,87 @@ impl<'a> Resolver<'a> {
         unique
     }
 
+    fn make_control_label(&mut self, prefix: &str) -> String {
+        let id = self.counter;
+        self.counter += 1;
+        format!(".L{prefix}.{id}")
+    }
+
     fn lookup_var(&self, name: &str) -> Option<&String> {
         self.scopes.iter().rev().find_map(|scope| scope.get(name))
+    }
+
+    fn eval_const_expr(&self, expr_id: ExprId) -> Result<i64, SemanticError> {
+        let node = &self.arena[expr_id];
+        match &node.kind {
+            ExprKind::Integer(v) => Ok(*v as i32 as i64),
+            ExprKind::Grouping(inner) => self.eval_const_expr(*inner),
+            ExprKind::Unary { op, operand } => {
+                let v = self.eval_const_expr(*operand)? as i32;
+                let res = match op {
+                    UnaryOp::Negate => v.wrapping_neg(),
+                    UnaryOp::Complement => !v,
+                    UnaryOp::Not => i32::from(v == 0),
+                };
+                Ok(res as i64)
+            }
+            ExprKind::Binary { op, left, right } => {
+                let l = self.eval_const_expr(*left)? as i32;
+                let r = self.eval_const_expr(*right)? as i32;
+                let res = match op {
+                    BinaryOp::Add => l.wrapping_add(r),
+                    BinaryOp::Subtract => l.wrapping_sub(r),
+                    BinaryOp::Multiply => l.wrapping_mul(r),
+                    BinaryOp::Divide => {
+                        if r == 0 {
+                            return Err(SemanticError {
+                                message: "division by zero in constant expression".to_string(),
+                                span: node.span,
+                            });
+                        }
+                        l.wrapping_div(r)
+                    }
+                    BinaryOp::Modulo => {
+                        if r == 0 {
+                            return Err(SemanticError {
+                                message: "modulo by zero in constant expression".to_string(),
+                                span: node.span,
+                            });
+                        }
+                        l.wrapping_rem(r)
+                    }
+                    BinaryOp::BitwiseAnd => l & r,
+                    BinaryOp::BitwiseOr => l | r,
+                    BinaryOp::BitwiseXor => l ^ r,
+                    BinaryOp::ShiftLeft => l.wrapping_shl(r as u32),
+                    BinaryOp::ShiftRight => l.wrapping_shr(r as u32),
+                    BinaryOp::Equal => i32::from(l == r),
+                    BinaryOp::NotEqual => i32::from(l != r),
+                    BinaryOp::LessThan => i32::from(l < r),
+                    BinaryOp::LessOrEqual => i32::from(l <= r),
+                    BinaryOp::GreaterThan => i32::from(l > r),
+                    BinaryOp::GreaterOrEqual => i32::from(l >= r),
+                    BinaryOp::LogicalAnd => i32::from(l != 0 && r != 0),
+                    BinaryOp::LogicalOr => i32::from(l != 0 || r != 0),
+                };
+                Ok(res as i64)
+            }
+            ExprKind::Conditional {
+                condition,
+                then_expr,
+                else_expr,
+            } => {
+                if self.eval_const_expr(*condition)? != 0 {
+                    self.eval_const_expr(*then_expr)
+                } else {
+                    self.eval_const_expr(*else_expr)
+                }
+            }
+            _ => Err(SemanticError {
+                message: "case expression must be an integer constant expression".to_string(),
+                span: node.span,
+            }),
+        }
     }
 
     fn resolve_block(&mut self, items: &mut [BlockItem]) -> Result<(), SemanticError> {
