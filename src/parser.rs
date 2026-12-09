@@ -941,9 +941,18 @@ mod tests {
         let parsed = Parser::parse_program(src).unwrap();
         let body = &parsed.program.function.body;
         assert_eq!(body.len(), 4);
-        assert!(matches!(body[0], BlockItem::Statement(Statement::While { .. })));
-        assert!(matches!(body[1], BlockItem::Statement(Statement::DoWhile { .. })));
-        assert!(matches!(body[2], BlockItem::Statement(Statement::For { .. })));
+        assert!(matches!(
+            body[0],
+            BlockItem::Statement(Statement::While { .. })
+        ));
+        assert!(matches!(
+            body[1],
+            BlockItem::Statement(Statement::DoWhile { .. })
+        ));
+        assert!(matches!(
+            body[2],
+            BlockItem::Statement(Statement::For { .. })
+        ));
     }
 
     #[test]

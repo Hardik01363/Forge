@@ -1,5 +1,6 @@
 use crate::ast::{
-    AstArena, BinaryOp, BlockItem, ExprId, ExprKind, IncrOp, Program, Statement, UnaryOp,
+    AstArena, BinaryOp, BlockItem, Declaration, ExprId, ExprKind, ForInit, IncrOp, Program,
+    Statement, UnaryOp,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -364,16 +365,18 @@ impl<'a> IrLowerer<'a> {
 
     fn lower_block_item(&mut self, item: &BlockItem) {
         match item {
-            BlockItem::Declaration(decl) => {
-                if let Some(init_id) = decl.init {
-                    let init_val = self.lower_expr(init_id);
-                    self.instructions.push(Instruction::Copy {
-                        src: init_val,
-                        dst: Val::Var(decl.name.clone()),
-                    });
-                }
-            }
+            BlockItem::Declaration(decl) => self.lower_declaration(decl),
             BlockItem::Statement(stmt) => self.lower_statement(stmt),
+        }
+    }
+
+    fn lower_declaration(&mut self, decl: &Declaration) {
+        if let Some(init_id) = decl.init {
+            let init_val = self.lower_expr(init_id);
+            self.instructions.push(Instruction::Copy {
+                src: init_val,
+                dst: Val::Var(decl.name.clone()),
+            });
         }
     }
 
@@ -428,6 +431,124 @@ impl<'a> IrLowerer<'a> {
                 for item in items {
                     self.lower_block_item(item);
                 }
+            }
+            Statement::Break(target) | Statement::Continue(target) => {
+                let lbl = target.clone().expect("resolved break/continue target");
+                self.instructions.push(Instruction::Jump(lbl));
+            }
+            Statement::While {
+                condition,
+                body,
+                break_label,
+                continue_label,
+            } => {
+                let cont_lbl = continue_label.clone().expect("resolved while continue");
+                let brk_lbl = break_label.clone().expect("resolved while break");
+
+                self.instructions.push(Instruction::Label(cont_lbl.clone()));
+                let cond_val = self.lower_expr(*condition);
+                self.instructions.push(Instruction::JumpIfZero {
+                    condition: cond_val,
+                    target: brk_lbl.clone(),
+                });
+                self.lower_statement(body);
+                self.instructions.push(Instruction::Jump(cont_lbl));
+                self.instructions.push(Instruction::Label(brk_lbl));
+            }
+            Statement::DoWhile {
+                body,
+                condition,
+                break_label,
+                continue_label,
+            } => {
+                let start_lbl = self.make_label("do_start");
+                let cont_lbl = continue_label.clone().expect("resolved do continue");
+                let brk_lbl = break_label.clone().expect("resolved do break");
+
+                self.instructions
+                    .push(Instruction::Label(start_lbl.clone()));
+                self.lower_statement(body);
+                self.instructions.push(Instruction::Label(cont_lbl));
+                let cond_val = self.lower_expr(*condition);
+                self.instructions.push(Instruction::JumpIfNotZero {
+                    condition: cond_val,
+                    target: start_lbl,
+                });
+                self.instructions.push(Instruction::Label(brk_lbl));
+            }
+            Statement::For {
+                init,
+                condition,
+                post,
+                body,
+                break_label,
+                continue_label,
+            } => {
+                let start_lbl = self.make_label("for_start");
+                let cont_lbl = continue_label.clone().expect("resolved for continue");
+                let brk_lbl = break_label.clone().expect("resolved for break");
+
+                match init {
+                    ForInit::Declaration(decl) => self.lower_declaration(decl),
+                    ForInit::Expression(Some(expr_id)) => {
+                        self.lower_expr(*expr_id);
+                    }
+                    ForInit::Expression(None) => {}
+                }
+
+                self.instructions
+                    .push(Instruction::Label(start_lbl.clone()));
+                if let Some(cond_id) = condition {
+                    let cond_val = self.lower_expr(*cond_id);
+                    self.instructions.push(Instruction::JumpIfZero {
+                        condition: cond_val,
+                        target: brk_lbl.clone(),
+                    });
+                }
+                self.lower_statement(body);
+                self.instructions.push(Instruction::Label(cont_lbl));
+                if let Some(post_id) = post {
+                    self.lower_expr(*post_id);
+                }
+                self.instructions.push(Instruction::Jump(start_lbl));
+                self.instructions.push(Instruction::Label(brk_lbl));
+            }
+            Statement::Switch {
+                expr,
+                body,
+                cases,
+                default_label,
+                break_label,
+            } => {
+                let switch_val = self.lower_expr(*expr);
+                let brk_lbl = break_label.clone().expect("resolved switch break");
+
+                for (case_val, case_lbl) in cases {
+                    let cmp_dst = self.make_temporary();
+                    self.instructions.push(Instruction::Binary {
+                        op: IrBinaryOp::Equal,
+                        left: switch_val.clone(),
+                        right: Val::Constant(*case_val),
+                        dst: cmp_dst.clone(),
+                    });
+                    self.instructions.push(Instruction::JumpIfNotZero {
+                        condition: cmp_dst,
+                        target: case_lbl.clone(),
+                    });
+                }
+
+                let fallback = default_label.clone().unwrap_or_else(|| brk_lbl.clone());
+                self.instructions.push(Instruction::Jump(fallback));
+                self.lower_statement(body);
+                self.instructions.push(Instruction::Label(brk_lbl));
+            }
+            Statement::Case {
+                label, statement, ..
+            }
+            | Statement::Default { label, statement } => {
+                let lbl = label.clone().expect("resolved case/default label");
+                self.instructions.push(Instruction::Label(lbl));
+                self.lower_statement(statement);
             }
         }
     }

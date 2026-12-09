@@ -1179,10 +1179,9 @@ mod tests {
 
     #[test]
     fn loop_and_switch_keywords_are_lexed() {
-        let kinds: Vec<TokenKind> =
-            Lexer::new("while do for break continue switch case default")
-                .map(|t| t.unwrap().kind)
-                .collect();
+        let kinds: Vec<TokenKind> = Lexer::new("while do for break continue switch case default")
+            .map(|t| t.unwrap().kind)
+            .collect();
         assert_eq!(
             kinds,
             vec![

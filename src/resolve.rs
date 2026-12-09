@@ -229,10 +229,14 @@ impl<'a> Resolver<'a> {
             Statement::Null => Ok(()),
             Statement::Compound(items) => self.resolve_block(items),
             Statement::Break(target) => {
-                let lbl = self.break_stack.last().cloned().ok_or_else(|| SemanticError {
-                    message: "'break' statement not within a loop or switch".to_string(),
-                    span: Span { start: 0, end: 0 },
-                })?;
+                let lbl = self
+                    .break_stack
+                    .last()
+                    .cloned()
+                    .ok_or_else(|| SemanticError {
+                        message: "'break' statement not within a loop or switch".to_string(),
+                        span: Span { start: 0, end: 0 },
+                    })?;
                 *target = Some(lbl);
                 Ok(())
             }
