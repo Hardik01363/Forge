@@ -1,6 +1,6 @@
 use crate::ast::{
-    AstArena, BinaryOp, BlockItem, Declaration, ExprId, ExprKind, FunctionDeclaration, IncrOp,
-    Program, Statement, UnaryOp,
+    AstArena, BinaryOp, BlockItem, Declaration, ExprId, ExprKind, ForInit, FunctionDeclaration,
+    IncrOp, Program, Statement, UnaryOp,
 };
 
 use crate::lexer::{LexError, Lexer, Span, Token, TokenKind};
@@ -533,11 +533,126 @@ impl<'a> Parser<'a> {
                 let (items, _) = self.parse_block()?;
                 Ok(Statement::Compound(items))
             }
+            TokenKind::Break => {
+                self.advance()?;
+                self.expect(&TokenKind::Semicolon)?;
+                Ok(Statement::Break(None))
+            }
+            TokenKind::Continue => {
+                self.advance()?;
+                self.expect(&TokenKind::Semicolon)?;
+                Ok(Statement::Continue(None))
+            }
+            TokenKind::While => {
+                self.advance()?;
+                self.expect(&TokenKind::OpenParen)?;
+                let condition = self.parse_expression()?;
+                self.expect(&TokenKind::CloseParen)?;
+                let body = Box::new(self.parse_statement()?);
+                Ok(Statement::While {
+                    condition,
+                    body,
+                    break_label: None,
+                    continue_label: None,
+                })
+            }
+            TokenKind::Do => {
+                self.advance()?;
+                let body = Box::new(self.parse_statement()?);
+                self.expect(&TokenKind::While)?;
+                self.expect(&TokenKind::OpenParen)?;
+                let condition = self.parse_expression()?;
+                self.expect(&TokenKind::CloseParen)?;
+                self.expect(&TokenKind::Semicolon)?;
+                Ok(Statement::DoWhile {
+                    body,
+                    condition,
+                    break_label: None,
+                    continue_label: None,
+                })
+            }
+            TokenKind::For => {
+                self.advance()?;
+                self.expect(&TokenKind::OpenParen)?;
+                let init = self.parse_for_init()?;
+                let condition = self.parse_optional_expression(&TokenKind::Semicolon)?;
+                let post = self.parse_optional_expression(&TokenKind::CloseParen)?;
+                let body = Box::new(self.parse_statement()?);
+                Ok(Statement::For {
+                    init,
+                    condition,
+                    post,
+                    body,
+                    break_label: None,
+                    continue_label: None,
+                })
+            }
+            TokenKind::Switch => {
+                self.advance()?;
+                self.expect(&TokenKind::OpenParen)?;
+                let expr = self.parse_expression()?;
+                self.expect(&TokenKind::CloseParen)?;
+                let body = Box::new(self.parse_statement()?);
+                Ok(Statement::Switch {
+                    expr,
+                    body,
+                    cases: Vec::new(),
+                    default_label: None,
+                    break_label: None,
+                })
+            }
+            TokenKind::Case => {
+                self.advance()?;
+                let expr = self.parse_expression()?;
+                self.expect(&TokenKind::Colon)?;
+                let statement = Box::new(self.parse_statement()?);
+                Ok(Statement::Case {
+                    expr,
+                    label: None,
+                    statement,
+                })
+            }
+            TokenKind::Default => {
+                self.advance()?;
+                self.expect(&TokenKind::Colon)?;
+                let statement = Box::new(self.parse_statement()?);
+                Ok(Statement::Default {
+                    label: None,
+                    statement,
+                })
+            }
             _ => {
                 let expr = self.parse_expression()?;
                 self.expect(&TokenKind::Semicolon)?;
                 Ok(Statement::Expression(expr))
             }
+        }
+    }
+
+    //<for-init> ::= <declaration> | [ <exp> ] ";"
+    fn parse_for_init(&mut self) -> Result<ForInit, ParseError> {
+        if self.peek_kind()? == &TokenKind::Int {
+            Ok(ForInit::Declaration(self.parse_declaration()?))
+        } else {
+            Ok(ForInit::Expression(
+                self.parse_optional_expression(&TokenKind::Semicolon)?,
+            ))
+        }
+    }
+
+    //parses an optional expression terminated by `terminator` (e.g., `;` or `)`),
+    //consuming the terminator in both cases.
+    fn parse_optional_expression(
+        &mut self,
+        terminator: &TokenKind,
+    ) -> Result<Option<ExprId>, ParseError> {
+        if self.peek_kind()? == terminator {
+            self.advance()?;
+            Ok(None)
+        } else {
+            let expr = self.parse_expression()?;
+            self.expect(terminator)?;
+            Ok(Some(expr))
         }
     }
 }
@@ -817,6 +932,27 @@ mod tests {
         assert!(matches!(
             parsed.program.function.body[1],
             BlockItem::Statement(Statement::Labeled { .. })
+        ));
+    }
+
+    #[test]
+    fn parses_while_do_while_and_for_loops() {
+        let src = "int main(void) { while (1) break; do continue; while (0); for (int i = 0; i < 3; i++) ; return 0; }";
+        let parsed = Parser::parse_program(src).unwrap();
+        let body = &parsed.program.function.body;
+        assert_eq!(body.len(), 4);
+        assert!(matches!(body[0], BlockItem::Statement(Statement::While { .. })));
+        assert!(matches!(body[1], BlockItem::Statement(Statement::DoWhile { .. })));
+        assert!(matches!(body[2], BlockItem::Statement(Statement::For { .. })));
+    }
+
+    #[test]
+    fn parses_switch_case_and_default() {
+        let src = "int main(void) { switch (1) { case 1: break; default: return 0; } }";
+        let parsed = Parser::parse_program(src).unwrap();
+        assert!(matches!(
+            parsed.program.function.body[0],
+            BlockItem::Statement(Statement::Switch { .. })
         ));
     }
 }
