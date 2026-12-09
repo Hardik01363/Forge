@@ -204,3 +204,19 @@ A dedicated semantic validation pass runs between parsing and IR lowering (`--va
   - **Declaration check:** inspects only the innermost scope (`scopes.last()`), rejecting duplicate declarations in the same block while allowing inner blocks to shadow outer variables (`a` $\rightarrow$ `a.0`, inner `a` $\rightarrow$ `a.1`).
   - **Variable lookup:** searches `scopes.iter().rev()` from innermost to outermost, resolving each identifier to its nearest enclosing binding.
 - `goto` labels remain function-scoped in `label_map`, independent of block nesting.
+
+---
+
+## Loops (`while`, `do-while`, `for`) & `switch` Statements (`src/parser.rs`, `src/resolve.rs`, `src/ir.rs`)
+
+### Loop Control & Scoping (`Resolver`)
+- **Separate `break` and `continue` Stacks:** `Resolver` maintains `break_stack` (pushed by loops and `switch`) and `continue_stack` (pushed only by loops). This naturally handles `continue` inside a `switch` nested within a loop, targeting the enclosing loop while `break` exits the `switch`.
+- **`for` Header Scoping:** `Statement::For` pushes a dedicated variable scope around `(init, condition, post, body)` so loop-header declarations (`for (int i = 0; ...)`) remain scoped to the loop.
+- **Label Placement:**
+  - `while`: `continue` targets the condition check; `break` targets the loop exit.
+  - `do-while`: `continue` targets the condition check *after* the loop body; `break` targets the exit.
+  - `for`: `continue` targets the `post` expression *before* jumping back to the condition check.
+
+### `switch` / `case` / `default`
+- **Compile-Time Constant Evaluation:** `eval_const_expr` folds constant integer expressions in `case` labels using 32-bit C wrapping semantics, rejecting non-constant expressions (`Identifier`, `Float`, `++`/`--`) and duplicate `case` values via a per-switch `HashSet<i64>`.
+- **Dispatch & Fallthrough:** `IrLowerer` evaluates the `switch` expression once, emits an `Equal` + `JumpIfNotZero` dispatch table for every `case` (falling back to `default` or `break_label`), and then lowers the `switch` body linearly so C fallthrough works naturally.
