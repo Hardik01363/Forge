@@ -1,6 +1,6 @@
 # Forge
 
-Forge is a hand-written C compiler in Rust targeting x86-64 (System V AMD64 ABI), RV64GC and AARCH64. No lexer generators, no parser generators, and no LLVM or Cranelift dependencies—every stage from byte-level scanning to instruction selection and assembly emission is written from scratch.
+Forge is a hand-written C compiler in Rust targeting x86-64 (System V AMD64 ABI). No lexer generators, no parser generators, and no LLVM or Cranelift dependencies—every stage from byte-level scanning to instruction selection and assembly emission is written from scratch.
 
 *(In active development.)*
 
@@ -17,7 +17,7 @@ Token stream
    │  Recursive Descent + Pratt Parser (VecDeque 2-token lookahead)
    ▼
 Arena AST (AstArena with 32-bit ExprId handles)
-   │  Resolver (scope/lvalue validation, unique renaming, goto/label checks)
+   │  Resolver (scope-stack resolution, lvalues, loop/switch/goto validation)
    ▼
 Resolved AST
    │  IrLowerer (Three-Address Code with infinite virtual temporaries)
@@ -32,7 +32,7 @@ GAS assembly (.s) ──► gcc ──► ELF binary
 
 - **Lexing:** C keywords, identifiers, decimal/octal/hex/C23 binary integer literals with suffixes (`u`, `l`, `ll`) and C23 `'` digit separators, decimal floats, `//` and `/* */` comments, UTF-8-safe error recovery.
 - **Expressions:** Arithmetic (`+`, `-`, `*`, `/`, `%`), unary (`-`, `~`, `!`), relational/equality (`<`, `<=`, `>`, `>=`, `==`, `!=`), short-circuit logical (`&&`, `||`), bitwise and shifts (`&`, `|`, `^`, `<<`, `>>`), ternary conditional (`? :`), assignments (`=`, `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=`, `>>=`), and prefix/postfix `++` / `--`.
-- **Statements & Control Flow:** Variable declarations, expression statements, `return`, `if` / `else`, `goto`, labeled statements, and null `;` statements.
+- **Statements & Control Flow:** Variable declarations, lexical block scopes (`{ ... }`), expression statements, `return`, `if` / `else`, `while`, `do-while`, `for`, `break`, `continue`, `switch` / `case` / `default`, `goto`, labeled statements, and null `;` statements.
 - **x86-64 Backend:** Stack-frame allocation (`%rbp`-relative slots, 16-byte ABI alignment), two-address arithmetic/shift/division (`cdq`, `idivl`, `%cl` shift counts), branchless condition codes (`setcc`, `movzbl`), and a dedicated fixup pass for x86 memory-to-memory and immediate-operand hardware constraints.
 
 ## Build & Usage
@@ -60,8 +60,6 @@ cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 ```
 
-Many Test Cases are added in the code itself by me, and Nora Sandler's C Compiler Test Suite is also added in the dir compiler-tests/ (view compiler-tests/README.md for its details).
-
 ## Repository Layout
 
 | File | Responsibility |
@@ -69,14 +67,14 @@ Many Test Cases are added in the code itself by me, and Nora Sandler's C Compile
 | `src/lexer.rs` | Byte-oriented C23 tokenizer with `Span` tracking |
 | `src/ast.rs` | Index-based `AstArena`, `ExprId`, statements, Clang-style tree dumper |
 | `src/parser.rs` | 2-token lookahead recursive descent + Pratt expression parser |
-| `src/resolve.rs` | Semantic validation, lvalue checks, variable and `goto`/label resolution |
+| `src/resolve.rs` | Semantic validation, scope stack, lvalue checks, loop/switch/goto resolution |
 | `src/ir.rs` | Target-independent Three-Address Code (TAC) IR and AST lowerer |
 | `src/codegen.rs` | x86-64 instruction AST, stack layout, hardware fixups, GAS emitter |
 | `src/main.rs` | CLI driver and `gcc` preprocessor/linker integration |
 
 ## Roadmap
 
-- Complete core C language support (loops, compound blocks, multi-function calls, file-scope/static storage, `long`/`unsigned`/`double`, pointers, arrays, structs, `typedef`, `enum`, `union`, `switch`).
+- Complete core C language support (multi-function calls, file-scope/static storage, `long`/`unsigned`/`double`, pointers, arrays, structs, `typedef`, `enum`, `union`).
 - Upgrade the TAC middle end to SSA form (CFG, dominators, Braun's SSA construction, GVN, SCCP, LICM) with a graph-coloring register allocator.
 - Add a second backend targeting RISC-V (`RV64GC`), followed by differential fuzzing (`Csmith`, `YARPGen`) and compiling real C codebases.
 
