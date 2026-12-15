@@ -70,6 +70,7 @@ pub enum TokenKind {
     Equal,    //=
     Question, //?
     Colon,    //:
+    Comma,    //,
     Eof,
 
     //bitwise and shift operators
@@ -402,6 +403,7 @@ impl<'a> Iterator for Lexer<'a> {
             b'{' => TokenKind::OpenBrace,
             b'}' => TokenKind::CloseBrace,
             b';' => TokenKind::Semicolon,
+            b',' => TokenKind::Comma,
             b'+' => {
                 if self.peek() == Some(b'+') {
                     self.advance();
@@ -1193,6 +1195,20 @@ mod tests {
                 TokenKind::Switch,
                 TokenKind::Case,
                 TokenKind::Default,
+                TokenKind::Eof,
+            ]
+        );
+    }
+
+    #[test]
+    fn comma_is_lexed() {
+        let kinds: Vec<TokenKind> = Lexer::new("a, b").map(|t| t.unwrap().kind).collect();
+        assert_eq!(
+            kinds,
+            vec![
+                TokenKind::Identifier("a".to_string()),
+                TokenKind::Comma,
+                TokenKind::Identifier("b".to_string()),
                 TokenKind::Eof,
             ]
         );
