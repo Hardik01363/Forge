@@ -157,18 +157,20 @@ pub struct Declaration {
 pub enum BlockItem {
     Statement(Statement),
     Declaration(Declaration),
+    FunDecl(FunctionDeclaration),
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct FunctionDeclaration {
     pub name: String,
-    pub body: Vec<BlockItem>,
+    pub params: Vec<String>,
+    pub body: Option<Vec<BlockItem>>,
     pub span: Span,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Program {
-    pub function: FunctionDeclaration,
+    pub functions: Vec<FunctionDeclaration>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -207,6 +209,10 @@ pub enum ExprKind {
     PostfixIncr {
         op: IncrOp,
         operand: ExprId,
+    },
+    FunctionCall {
+        name: String,
+        args: Vec<ExprId>,
     },
 }
 
@@ -310,6 +316,12 @@ impl AstArena {
             ExprKind::PostfixIncr { op, operand } => {
                 out.push_str(&format!("{pad}PostfixIncr '{op}'\n"));
                 self.format_node(*operand, indent + 1, out);
+            }
+            ExprKind::FunctionCall { name, args } => {
+                out.push_str(&format!("{pad}CallExpr '{name}'\n"));
+                for arg in args {
+                    self.format_node(*arg, indent + 1, out);
+                }
             }
         }
     }
