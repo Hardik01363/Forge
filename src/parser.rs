@@ -41,7 +41,7 @@ fn prefix_binding_power(op: &TokenKind) -> Option<((), u8)> {
 
 fn postfix_binding_power(op: &TokenKind) -> Option<(u8, ())> {
     match op {
-        TokenKind::PlusPlus | TokenKind::MinusMinus => Some((27, ())),
+        TokenKind::PlusPlus | TokenKind::MinusMinus | TokenKind::OpenParen => Some((27, ())),
         _ => None,
     }
 }
@@ -241,6 +241,35 @@ impl<'a> Parser<'a> {
                     break;
                 }
                 let op_token = self.advance()?;
+                if op_token.kind == TokenKind::OpenParen {
+                    let name = match &self.arena[lhs].kind {
+                        ExprKind::Identifier(name) => name.clone(),
+                        _ => {
+                            return Err(ParseError {
+                                message: "called object is not a function".to_string(),
+                                span: self.arena[lhs].span,
+                            });
+                        }
+                    };
+                    let mut args = Vec::new();
+                    if self.peek_kind()? != &TokenKind::CloseParen {
+                        loop {
+                            args.push(self.parse_expression()?);
+                            if self.peek_kind()? == &TokenKind::Comma {
+                                self.advance()?;
+                            } else {
+                                break;
+                            }
+                        }
+                    }
+                    let close = self.expect(&TokenKind::CloseParen)?;
+                    let span = Span {
+                        start: self.arena[lhs].span.start,
+                        end: close.span.end,
+                    };
+                    lhs = self.arena.alloc(ExprKind::FunctionCall { name, args }, span);
+                    continue;
+                }
                 let incr_op = match op_token.kind {
                     TokenKind::PlusPlus => IncrOp::Increment,
                     TokenKind::MinusMinus => IncrOp::Decrement,
