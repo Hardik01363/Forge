@@ -1,5 +1,6 @@
 use crate::ast::{
-    AstArena, BinaryOp, BlockItem, Declaration, ExprId, ExprKind, ForInit, Statement, UnaryOp,
+    AstArena, BinaryOp, BlockItem, Declaration, ExprId, ExprKind, ForInit,
+    FunctionDeclaration, Statement, UnaryOp,
 };
 use crate::lexer::Span;
 use crate::parser::ParsedProgram;
@@ -11,6 +12,12 @@ pub struct SemanticError {
     pub span: Span,
 }
 
+#[derive(Clone)]
+struct VarEntry {
+    unique_name: String,
+    has_linkage: bool,
+}
+
 struct SwitchContext {
     cases: Vec<(i64, String)>,
     seen_values: HashSet<i64>,
@@ -20,7 +27,7 @@ struct SwitchContext {
 pub struct Resolver<'a> {
     arena: &'a mut AstArena,
     function_name: String,
-    scopes: Vec<HashMap<String, String>>,
+    scopes: Vec<HashMap<String, VarEntry>>,
     label_map: HashMap<String, String>,
     pending_gotos: Vec<String>,
     break_stack: Vec<String>,
@@ -57,7 +64,7 @@ impl<'a> Resolver<'a> {
         format!(".L{prefix}.{id}")
     }
 
-    fn lookup_var(&self, name: &str) -> Option<&String> {
+    fn lookup_var(&self, name: &str) -> Option<&VarEntry> {
         self.scopes.iter().rev().find_map(|scope| scope.get(name))
     }
 
@@ -145,51 +152,118 @@ impl<'a> Resolver<'a> {
 
     //resolves all variables and validates semantics across a parsed program.
     pub fn resolve_program(parsed: &mut ParsedProgram) -> Result<(), SemanticError> {
-        let func_name = parsed.program.function.name.clone();
-        let mut resolver = Resolver::new(&mut parsed.arena, func_name);
-        for item in &mut parsed.program.function.body {
-            resolver.resolve_block_item(item)?;
-        }
-        //verify all goto targets were declared somewhere in the function
-        for target in &resolver.pending_gotos {
-            if !resolver.label_map.contains_key(target) {
-                return Err(SemanticError {
-                    message: format!("undeclared label '{target}'"),
-                    span: Span { start: 0, end: 0 },
-                });
-            }
+        let mut resolver = Resolver::new(&mut parsed.arena, String::new());
+        for func in &mut parsed.program.functions {
+            resolver.resolve_function(func)?;
         }
         Ok(())
+    }
+
+    fn resolve_function(&mut self, func: &mut FunctionDeclaration) -> Result<(), SemanticError> {
+        //declare function name in file scope with external linkage
+        self.declare_function_name(&func.name, func.span)?;
+
+        self.scopes.push(HashMap::new());
+        for param in &mut func.params {
+            *param = self.declare_local_var(param, func.span)?;
+        }
+
+        if let Some(body) = &mut func.body {
+            self.function_name = func.name.clone();
+            self.label_map.clear();
+            self.pending_gotos.clear();
+
+            for item in body {
+                self.resolve_block_item(item)?;
+            }
+
+            for target in &self.pending_gotos {
+                if !self.label_map.contains_key(target) {
+                    return Err(SemanticError {
+                        message: format!("undeclared label '{target}'"),
+                        span: Span { start: 0, end: 0 },
+                    });
+                }
+            }
+        }
+
+        self.scopes.pop();
+        Ok(())
+    }
+
+    fn declare_function_name(&mut self, name: &str, span: Span) -> Result<(), SemanticError> {
+        let current = self.scopes.last().expect("at least one active scope");
+        if let Some(existing) = current.get(name)
+            && !existing.has_linkage
+        {
+            return Err(SemanticError {
+                message: format!("redeclaration of '{name}' as different kind of symbol"),
+                span,
+            });
+        }
+        self.scopes
+            .last_mut()
+            .expect("at least one active scope")
+            .insert(
+                name.to_string(),
+                VarEntry {
+                    unique_name: name.to_string(),
+                    has_linkage: true,
+                },
+            );
+        Ok(())
+    }
+
+    fn declare_local_var(&mut self, name: &str, span: Span) -> Result<String, SemanticError> {
+        let current = self.scopes.last().expect("at least one active scope");
+        if current.contains_key(name) {
+            return Err(SemanticError {
+                message: format!("duplicate declaration of variable '{name}'"),
+                span,
+            });
+        }
+        let unique_name = self.make_unique_name(name);
+        self.scopes
+            .last_mut()
+            .expect("at least one active scope")
+            .insert(
+                name.to_string(),
+                VarEntry {
+                    unique_name: unique_name.clone(),
+                    has_linkage: false,
+                },
+            );
+        Ok(unique_name)
     }
 
     fn resolve_block_item(&mut self, item: &mut BlockItem) -> Result<(), SemanticError> {
         match item {
             BlockItem::Declaration(decl) => self.resolve_declaration(decl),
             BlockItem::Statement(stmt) => self.resolve_statement(stmt),
+            BlockItem::FunDecl(fdecl) => {
+                if fdecl.body.is_some() {
+                    return Err(SemanticError {
+                        message: format!(
+                            "nested function definition '{}' is not allowed",
+                            fdecl.name
+                        ),
+                        span: fdecl.span,
+                    });
+                }
+                self.declare_function_name(&fdecl.name, fdecl.span)?;
+                //check for duplicate parameter names in local declaration
+                self.scopes.push(HashMap::new());
+                for param in &mut fdecl.params {
+                    *param = self.declare_local_var(param, fdecl.span)?;
+                }
+                self.scopes.pop();
+                Ok(())
+            }
         }
     }
 
     fn resolve_declaration(&mut self, decl: &mut Declaration) -> Result<(), SemanticError> {
-        let current_scope = self.scopes.last().expect("at least one active scope");
-        if current_scope.contains_key(&decl.name) {
-            return Err(SemanticError {
-                message: format!("duplicate declaration of variable '{}'", decl.name),
-                span: decl.span,
-            });
-        }
-
-        let unique_name = self.make_unique_name(&decl.name);
-        self.scopes
-            .last_mut()
-            .expect("at least one active scope")
-            .insert(decl.name.clone(), unique_name.clone());
-        decl.name = unique_name;
-
-        if let Some(init_id) = decl.init {
-            self.resolve_expr(init_id)?;
-        }
-
-        Ok(())
+        self.declare_local_var(&decl.name, decl.span)?
     }
 
     fn resolve_statement(&mut self, stmt: &mut Statement) -> Result<(), SemanticError> {
@@ -399,7 +473,7 @@ impl<'a> Resolver<'a> {
         match kind {
             ExprKind::Integer(_) | ExprKind::Float(_) => Ok(()),
             ExprKind::Identifier(name) => {
-                if let Some(unique_name) = self.lookup_var(&name).cloned() {
+                if let Some(unique_name) = self.lookup_var(&name).map(|e| e.unique_name.clone()) {
                     self.arena[expr_id].kind = ExprKind::Identifier(unique_name);
                     Ok(())
                 } else {
@@ -452,6 +526,23 @@ impl<'a> Resolver<'a> {
                     });
                 }
                 self.resolve_expr(operand)
+            }
+            ExprKind::FunctionCall { name, mut args } => {
+                let resolved_name = self
+                    .lookup_var(&name)
+                    .map(|e| e.unique_name.clone())
+                    .ok_or_else(|| SemanticError {
+                        message: format!("undeclared function '{name}'"),
+                        span,
+                    })?;
+                for arg in &args {
+                    self.resolve_expr(*arg)?;
+                }
+                self.arena[expr_id].kind = ExprKind::FunctionCall {
+                    name: resolved_name,
+                    args: std::mem::take(&mut args),
+                };
+                Ok(())
             }
         }
     }
