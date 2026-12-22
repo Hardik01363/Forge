@@ -402,17 +402,19 @@ impl<'a> Parser<'a> {
         })
     }
 
-    //eg : <program> ::= <function>
+    //<program> ::= { <function-declaration> }
     fn parse_translation_unit(&mut self) -> Result<Program, ParseError> {
-        let function = self.parse_function_declaration()?;
-        Ok(Program { function })
+        let mut functions = Vec::new();
+        while self.peek_kind()? != &TokenKind::Eof {
+            functions.push(self.parse_function_declaration()?);
+        }
+        Ok(Program { functions })
     }
 
-    //<function> ::= "int" <identifier> "(" "void" ")" "{" { <block-item> } "}"
+    //<function-declaration> ::= "int" <identifier> "(" <param-list> ")" ( <block> | ";" )
     fn parse_function_declaration(&mut self) -> Result<FunctionDeclaration, ParseError> {
         let start_span = self.peek_span();
         self.expect(&TokenKind::Int)?;
-
         let name_token = self.advance()?;
         let name = match name_token.kind {
             TokenKind::Identifier(name) => name,
@@ -423,17 +425,64 @@ impl<'a> Parser<'a> {
                 });
             }
         };
-
         self.expect(&TokenKind::OpenParen)?;
-        self.expect(&TokenKind::Void)?;
+        let params = self.parse_param_list()?;
         self.expect(&TokenKind::CloseParen)?;
-
-        let (body, block_span) = self.parse_block()?;
+        let (body, end_pos) = if self.peek_kind()? == &TokenKind::Semicolon {
+            let semi = self.advance()?;
+            (None, semi.span.end)
+        } else {
+            let (items, block_span) = self.parse_block()?;
+            (Some(items), block_span.end)
+        };
         let span = Span {
             start: start_span.start,
-            end: block_span.end,
+            end: end_pos,
         };
-        Ok(FunctionDeclaration { name, body, span })
+        Ok(FunctionDeclaration {
+            name,
+            params,
+            body,
+            span,
+        })
+    }
+
+    //<param-list> ::= "void" | "int" <identifier> { "," "int" <identifier> }
+    fn parse_param_list(&mut self) -> Result<Vec<String>, ParseError> {
+        if self.peek_kind()? == &TokenKind::Void {
+            self.advance()?;
+            return Ok(Vec::new());
+        }
+        let mut params = Vec::new();
+        if self.peek_kind()? == &TokenKind::Int {
+            loop {
+                self.advance()?; //consume 'int'
+                let param_tok = self.advance()?;
+                match param_tok.kind {
+                    TokenKind::Identifier(name) => params.push(name),
+                    other => {
+                        return Err(ParseError {
+                            message: format!("expected parameter name, found {other:?}"),
+                            span: param_tok.span,
+                        });
+                    }
+                }
+                if self.peek_kind()? == &TokenKind::Comma {
+                    self.advance()?;
+                } else {
+                    break;
+                }
+            }
+            Ok(params)
+        } else {
+            Err(ParseError {
+                message: format!(
+                    "expected parameter type or 'void', found {:?}",
+                    self.peek_kind()?
+                ),
+                span: self.peek_span(),
+            })
+        }
     }
 
     //<block> ::= "{" { <block-item> } "}"
@@ -451,10 +500,15 @@ impl<'a> Parser<'a> {
         Ok((items, span))
     }
 
-    //<block-item> ::= <declaration> | <statement>
+    //<block-item> ::= <function-declaration> | <declaration> | <statement>
     fn parse_block_item(&mut self) -> Result<BlockItem, ParseError> {
         if self.peek_kind()? == &TokenKind::Int {
-            Ok(BlockItem::Declaration(self.parse_declaration()?))
+            // Look ahead past `int <ident>`: if `(`, it's a local function declaration
+            if self.peek_kind_at(2)? == &TokenKind::OpenParen {
+                Ok(BlockItem::FunDecl(self.parse_function_declaration()?))
+            } else {
+                Ok(BlockItem::Declaration(self.parse_declaration()?))
+            }
         } else {
             Ok(BlockItem::Statement(self.parse_statement()?))
         }
@@ -809,8 +863,10 @@ mod tests {
     fn parses_minimal_main_function() {
         let src = "int main(void) {\n    return 42;\n}";
         let parsed = Parser::parse_program(src).unwrap();
-        assert_eq!(parsed.program.function.name, "main");
-        assert_eq!(parsed.program.function.body.len(), 1);
+        let func = &parsed.program.functions[0];
+        assert_eq!(func.name, "main");
+        let body = func.body.as_ref().unwrap();
+        assert_eq!(body.len(), 1);
         match &parsed.program.function.body[0] {
             BlockItem::Statement(Statement::Return(expr_id)) => {
                 assert_eq!(parsed.arena[*expr_id].kind, ExprKind::Integer(42));
@@ -992,5 +1048,13 @@ mod tests {
             parsed.program.function.body[0],
             BlockItem::Statement(Statement::Switch { .. })
         ));
+    }
+
+    #[test]
+    fn parses_multiple_functions_and_calls() {
+        let src = "int add(int a, int b) { return a + b; } int main(void) { return add(2, 3); }";
+        let parsed = Parser::parse_program(src).unwrap();
+        assert_eq!(parsed.program.functions.len(), 2);
+        assert_eq!(parsed.program.functions[0].params, vec!["a", "b"]);
     }
 }
