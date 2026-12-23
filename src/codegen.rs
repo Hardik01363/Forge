@@ -7,9 +7,22 @@ pub enum X86Reg {
     AX,  //accumulator/return value register (%eax / %rax)
     CX,  //%ecx / %rcx / %cl (shift count register for bitwise shifts)
     DX,  //dividend high bits, remainder after idiv (%edx / %rdx)
+    DI,
+    SI,
+    R8,
+    R9,
     R10, //scratch register to fix up mv and other limitations (%r10d / %r10)
     R11, //2nd scratch register for instruction fixup (%r11d / %r11)
 }
+
+const ARG_REGS: [X86Reg; 6] = [
+    X86Reg::DI,
+    X86Reg::SI,
+    X86Reg::DX,
+    X86Reg::CX,
+    X86Reg::R8,
+    X86Reg::R9,
+];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum X86Operand {
@@ -82,7 +95,7 @@ pub enum X86Instruction {
         src: X86Operand,
         dst: X86Operand,
     },
-    SetCc(X86CondCode, X86Reg), // set<cc> %al (AX)
+    SetCc(X86CondCode, X86Reg), //set<cc> %al (AX)
     MovZeroExtend {
         src_reg: X86Reg,
         dst: X86Operand,
@@ -91,8 +104,11 @@ pub enum X86Instruction {
     JmpCc(X86CondCode, String),
     Label(String),
     //stack frame allocation / deallocation
-    AllocateStack(i32), // subq $N, %rsp (function prologue)
-    DeallocateStack,    // movq %rbp, %rsp; popq %rbp (function epilogue)
+    AllocateStack(i32), //subq $N, %rsp (function prologue)
+    DeallocateStack,    //movq %rbp, %rsp; popq %rbp (function epilogue)
+    Push(X86Operand),         //pushq <64-bit reg or imm>
+    DeallocateCallArgs(i32),  //addq $N, %rsp
+    Call(String),             //call <fn> or call <fn>@PLT
     Ret,
 }
 
@@ -111,7 +127,7 @@ pub struct Codegen;
 
 impl Codegen {
     //translates target-independent IR to x86-64 instruction AST with stack-allocated variables.
-    pub fn generate_x86(ir: &IrProgram) -> X86Program {
+    pub fn generate_x86(ir: &IrProgram, symbols: &crate::typecheck::SymbolTable) -> X86Program {
         let mut functions = Vec::new();
         for ir_fn in &ir.functions {
             let mut var_map: HashMap<String, i32> = HashMap::new();
@@ -133,6 +149,22 @@ impl Codegen {
                     }
                 };
             let mut raw_instructions = Vec::new();
+            //copy incoming System V ABI parameters into local stack slots
+            for (i, param_name) in ir_fn.params.iter().enumerate() {
+                let dst = get_operand(
+                    &Val::Var(param_name.clone()),
+                    &mut stack_offset,
+                    &mut var_map,
+                );
+                let src = if i < ARG_REGS.len() {
+                    X86Operand::Reg(ARG_REGS[i])
+                } else {
+                 //7th+ args live at 16(%rbp), 24(%rbp), ...
+                    let param_offset = 16 + ((i - ARG_REGS.len()) as i32) * 8;
+                    X86Operand::Stack(param_offset)
+                };
+                raw_instructions.push(X86Instruction::Mov { src, dst });
+            }
             for inst in &ir_fn.instructions {
                 match inst {
                     Instruction::Return(val) => {
@@ -309,6 +341,64 @@ impl Codegen {
                         //jne target
                         raw_instructions
                             .push(X86Instruction::JmpCc(X86CondCode::Ne, target.clone()));
+                    }
+                    Instruction::FunCall { name, args, dst } => {
+                        let (reg_args, stack_args) =
+                            args.split_at(args.len().min(ARG_REGS.len()));
+
+                        //maintain 16-byte %rsp alignment before `call`
+                        let stack_padding = if stack_args.len() % 2 == 1 { 8 } else { 0 };
+                        if stack_padding > 0 {
+                            raw_instructions.push(X86Instruction::AllocateStack(stack_padding));
+                        }
+
+                        //pass args 1..=6 in %edi, %esi, %edx, %ecx, %r8d, %r9d
+                        for (i, arg) in reg_args.iter().enumerate() {
+                            let src = get_operand(arg, &mut stack_offset, &mut var_map);
+                            raw_instructions.push(X86Instruction::Mov {
+                                src,
+                                dst: X86Operand::Reg(ARG_REGS[i]),
+                            });
+                        }
+
+                        //push args 7+ in reverse order
+                        for arg in stack_args.iter().rev() {
+                            let arg_op = get_operand(arg, &mut stack_offset, &mut var_map);
+                            match arg_op {
+                                X86Operand::Imm(_) => {
+                                    raw_instructions.push(X86Instruction::Push(arg_op));
+                                }
+                                _ => {
+                                    //stage into %eax so pushq %rax writes a clean 64-bit slot
+                                    raw_instructions.push(X86Instruction::Mov {
+                                        src: arg_op,
+                                        dst: X86Operand::Reg(X86Reg::AX),
+                                    });
+                                    raw_instructions
+                                        .push(X86Instruction::Push(X86Operand::Reg(X86Reg::AX)));
+                                }
+                            }
+                        }
+
+                        let is_defined = symbols.get(name).is_some_and(|s| s.defined);
+                        let call_target = if is_defined {
+                            name.clone()
+                        } else {
+                            format!("{name}@PLT")
+                        };
+                        raw_instructions.push(X86Instruction::Call(call_target));
+
+                        let bytes_to_remove = (stack_args.len() as i32) * 8 + stack_padding;
+                        if bytes_to_remove > 0 {
+                            raw_instructions
+                                .push(X86Instruction::DeallocateCallArgs(bytes_to_remove));
+                        }
+
+                        let dst_op = get_operand(dst, &mut stack_offset, &mut var_map);
+                        raw_instructions.push(X86Instruction::Mov {
+                            src: X86Operand::Reg(X86Reg::AX),
+                            dst: dst_op,
+                        });
                     }
                 }
             }
