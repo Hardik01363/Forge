@@ -102,11 +102,17 @@ pub enum Instruction {
         condition: Val,
         target: String,
     },
+    FunCall {
+        name: String,
+        args: Vec<Val>,
+        dst: Val,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IrFunction {
     pub name: String,
+    pub params: Vec<String>,
     pub instructions: Vec<Instruction>,
 }
 
@@ -359,6 +365,16 @@ impl<'a> IrLowerer<'a> {
                 });
                 old_val
             }
+            ExprKind::FunctionCall { name, args } => {
+                let arg_vals: Vec<Val> = args.iter().map(|&arg| self.lower_expr(arg)).collect();
+                let dst = self.make_temporary();
+                self.instructions.push(Instruction::FunCall {
+                    name: name.clone(),
+                    args: arg_vals,
+                    dst: dst.clone(),
+                });
+                dst
+            }
             ExprKind::Float(_) => todo!("will implement floating point lowering later :D"),
         }
     }
@@ -367,6 +383,7 @@ impl<'a> IrLowerer<'a> {
         match item {
             BlockItem::Declaration(decl) => self.lower_declaration(decl),
             BlockItem::Statement(stmt) => self.lower_statement(stmt),
+            BlockItem::FunDecl(_) => {}
         }
     }
 
@@ -555,27 +572,31 @@ impl<'a> IrLowerer<'a> {
 
     //lowers an AST program into an `IrProgram`.
     pub fn lower_program(arena: &AstArena, program: &Program) -> IrProgram {
-        let mut lowerer = IrLowerer::new(arena);
+        let mut functions = Vec::new();
 
-        for item in &program.function.body {
-            lowerer.lower_block_item(item);
+        for func in &program.functions {
+            let Some(body) = &func.body else {
+                continue; //forward declaration only
+            };
+
+            let mut lowerer = IrLowerer::new(arena);
+            for item in body {
+                lowerer.lower_block_item(item);
+            }
+
+            if !matches!(lowerer.instructions.last(), Some(Instruction::Return(_))) {
+                lowerer
+                    .instructions
+                    .push(Instruction::Return(Val::Constant(0)));
+            }
+
+            functions.push(IrFunction {
+                name: func.name.clone(),
+                params: func.params.clone(),
+                instructions: lowerer.instructions,
+            });
         }
-
-        //for C99/C23, falling off the end of main() implicitly returns 0
-        if !matches!(lowerer.instructions.last(), Some(Instruction::Return(_))) {
-            lowerer
-                .instructions
-                .push(Instruction::Return(Val::Constant(0)));
-        }
-
-        let function = IrFunction {
-            name: program.function.name.clone(),
-            instructions: lowerer.instructions,
-        };
-
-        IrProgram {
-            functions: vec![function],
-        }
+        IrProgram { functions }
     }
 }
 
