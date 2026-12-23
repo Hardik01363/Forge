@@ -267,7 +267,9 @@ impl<'a> Parser<'a> {
                         start: self.arena[lhs].span.start,
                         end: close.span.end,
                     };
-                    lhs = self.arena.alloc(ExprKind::FunctionCall { name, args }, span);
+                    lhs = self
+                        .arena
+                        .alloc(ExprKind::FunctionCall { name, args }, span);
                     continue;
                 }
                 let incr_op = match op_token.kind {
@@ -867,7 +869,7 @@ mod tests {
         assert_eq!(func.name, "main");
         let body = func.body.as_ref().unwrap();
         assert_eq!(body.len(), 1);
-        match &parsed.program.function.body[0] {
+        match &body[0] {
             BlockItem::Statement(Statement::Return(expr_id)) => {
                 assert_eq!(parsed.arena[*expr_id].kind, ExprKind::Integer(42));
             }
@@ -960,7 +962,7 @@ mod tests {
     fn parses_declarations_and_null_statements() {
         let src = "int main(void) { int a; int b = 3; ; a = b; return a; }";
         let parsed = Parser::parse_program(src).unwrap();
-        let body = &parsed.program.function.body;
+        let body = &parsed.program.functions[0].body.as_ref().unwrap();
         assert_eq!(body.len(), 5);
         assert!(matches!(
             body[0],
@@ -1006,16 +1008,16 @@ mod tests {
     fn parses_if_else_and_goto_labels() {
         let src = "int main(void) { if (1) goto done; else return 0; done: return 42; }";
         let parsed = Parser::parse_program(src).unwrap();
-        assert_eq!(parsed.program.function.body.len(), 2);
+        assert_eq!(parsed.program.functions[0].body.as_ref().unwrap().len(), 2);
         assert!(matches!(
-            parsed.program.function.body[0],
+            parsed.program.functions[0].body.as_ref().unwrap()[0],
             BlockItem::Statement(Statement::If {
                 else_branch: Some(_),
                 ..
             })
         ));
         assert!(matches!(
-            parsed.program.function.body[1],
+            parsed.program.functions[0].body.as_ref().unwrap()[1],
             BlockItem::Statement(Statement::Labeled { .. })
         ));
     }
@@ -1024,7 +1026,7 @@ mod tests {
     fn parses_while_do_while_and_for_loops() {
         let src = "int main(void) { while (1) break; do continue; while (0); for (int i = 0; i < 3; i++) ; return 0; }";
         let parsed = Parser::parse_program(src).unwrap();
-        let body = &parsed.program.function.body;
+        let body = &parsed.program.functions[0].body.as_ref().unwrap();
         assert_eq!(body.len(), 4);
         assert!(matches!(
             body[0],
@@ -1045,7 +1047,7 @@ mod tests {
         let src = "int main(void) { switch (1) { case 1: break; default: return 0; } }";
         let parsed = Parser::parse_program(src).unwrap();
         assert!(matches!(
-            parsed.program.function.body[0],
+            parsed.program.functions[0].body.as_ref().unwrap()[0],
             BlockItem::Statement(Statement::Switch { .. })
         ));
     }

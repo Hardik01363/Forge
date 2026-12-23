@@ -1,7 +1,6 @@
 use crate::ast::{
     AstArena, BlockItem, Declaration, ExprId, ExprKind, ForInit, FunctionDeclaration, Statement,
 };
-use crate::lexer::Span;
 use crate::parser::ParsedProgram;
 use crate::resolve::SemanticError;
 use std::collections::HashMap;
@@ -26,7 +25,7 @@ pub struct Typechecker<'a> {
 }
 
 impl<'a> Typechecker<'a> {
-    pub fn check_program(parsed: &ParsedProgram) -> Result<SymbolTable, SemanticError> {
+    pub fn check_program(parsed: &'a ParsedProgram) -> Result<SymbolTable, SemanticError> {
         let mut checker = Self {
             arena: &parsed.arena,
             symbols: HashMap::new(),
@@ -116,7 +115,10 @@ impl<'a> Typechecker<'a> {
 
     fn check_statement(&mut self, stmt: &Statement) -> Result<(), SemanticError> {
         match stmt {
-            Statement::Return(e) | Statement::Expression(e) => self.check_expr(*e),
+            Statement::Return(e) | Statement::Expression(e) => {
+                self.check_expr(*e)?;
+                Ok(())
+            }
             Statement::If {
                 condition,
                 then_branch,
@@ -145,7 +147,8 @@ impl<'a> Typechecker<'a> {
                 body, condition, ..
             } => {
                 self.check_statement(body)?;
-                self.check_expr(*condition)
+                self.check_expr(*condition)?;
+                Ok(())
             }
             Statement::For {
                 init,
@@ -156,7 +159,9 @@ impl<'a> Typechecker<'a> {
             } => {
                 match init {
                     ForInit::Declaration(decl) => self.check_declaration(decl)?,
-                    ForInit::Expression(Some(e)) => self.check_expr(*e)?,
+                    ForInit::Expression(Some(e)) => {
+                        self.check_expr(*e)?;
+                    }
                     ForInit::Expression(None) => {}
                 }
                 if let Some(c) = condition {

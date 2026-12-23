@@ -4,9 +4,9 @@ use std::fmt::{self, Write};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum X86Reg {
-    AX,  //accumulator/return value register (%eax / %rax)
-    CX,  //%ecx / %rcx / %cl (shift count register for bitwise shifts)
-    DX,  //dividend high bits, remainder after idiv (%edx / %rdx)
+    AX, //accumulator/return value register (%eax / %rax)
+    CX, //%ecx / %rcx / %cl (shift count register for bitwise shifts)
+    DX, //dividend high bits, remainder after idiv (%edx / %rdx)
     DI,
     SI,
     R8,
@@ -104,11 +104,11 @@ pub enum X86Instruction {
     JmpCc(X86CondCode, String),
     Label(String),
     //stack frame allocation / deallocation
-    AllocateStack(i32), //subq $N, %rsp (function prologue)
-    DeallocateStack,    //movq %rbp, %rsp; popq %rbp (function epilogue)
-    Push(X86Operand),         //pushq <64-bit reg or imm>
-    DeallocateCallArgs(i32),  //addq $N, %rsp
-    Call(String),             //call <fn> or call <fn>@PLT
+    AllocateStack(i32),      //subq $N, %rsp (function prologue)
+    DeallocateStack,         //movq %rbp, %rsp; popq %rbp (function epilogue)
+    Push(X86Operand),        //pushq <64-bit reg or imm>
+    DeallocateCallArgs(i32), //addq $N, %rsp
+    Call(String),            //call <fn> or call <fn>@PLT
     Ret,
 }
 
@@ -159,7 +159,7 @@ impl Codegen {
                 let src = if i < ARG_REGS.len() {
                     X86Operand::Reg(ARG_REGS[i])
                 } else {
-                 //7th+ args live at 16(%rbp), 24(%rbp), ...
+                    //7th+ args live at 16(%rbp), 24(%rbp), ...
                     let param_offset = 16 + ((i - ARG_REGS.len()) as i32) * 8;
                     X86Operand::Stack(param_offset)
                 };
@@ -343,8 +343,7 @@ impl Codegen {
                             .push(X86Instruction::JmpCc(X86CondCode::Ne, target.clone()));
                     }
                     Instruction::FunCall { name, args, dst } => {
-                        let (reg_args, stack_args) =
-                            args.split_at(args.len().min(ARG_REGS.len()));
+                        let (reg_args, stack_args) = args.split_at(args.len().min(ARG_REGS.len()));
 
                         //maintain 16-byte %rsp alignment before `call`
                         let stack_padding = if stack_args.len() % 2 == 1 { 8 } else { 0 };
@@ -722,7 +721,7 @@ mod tests {
         let src = "int main(void) { return 42; }";
         let parsed = Parser::parse_program(src).unwrap();
         let ir = IrLowerer::lower_program(&parsed.arena, &parsed.program);
-        let x86 = Codegen::generate_x86(&ir);
+        let x86 = Codegen::generate_x86(&ir, &crate::typecheck::SymbolTable::new());
 
         assert_eq!(x86.functions.len(), 1);
         let f = &x86.functions[0];
@@ -745,7 +744,7 @@ mod tests {
         let src = "int main(void) { return 42; }";
         let parsed = Parser::parse_program(src).unwrap();
         let ir = IrLowerer::lower_program(&parsed.arena, &parsed.program);
-        let x86 = Codegen::generate_x86(&ir);
+        let x86 = Codegen::generate_x86(&ir, &crate::typecheck::SymbolTable::new());
         let asm = Codegen::emit_assembly(&x86);
 
         let expected = concat!(
@@ -767,7 +766,7 @@ mod tests {
         let src = "int main(void) { return ~(-42); }";
         let parsed = Parser::parse_program(src).unwrap();
         let ir = IrLowerer::lower_program(&parsed.arena, &parsed.program);
-        let x86 = Codegen::generate_x86(&ir);
+        let x86 = Codegen::generate_x86(&ir, &crate::typecheck::SymbolTable::new());
 
         //should contain Neg, Not, and return in EAX
         let has_neg = x86.functions[0].instructions.iter().any(|i| {
@@ -797,7 +796,7 @@ mod tests {
         let src = "int main(void) { return !0; }";
         let parsed = Parser::parse_program(src).unwrap();
         let ir = IrLowerer::lower_program(&parsed.arena, &parsed.program);
-        let x86 = Codegen::generate_x86(&ir);
+        let x86 = Codegen::generate_x86(&ir, &crate::typecheck::SymbolTable::new());
 
         let has_cmp = x86.functions[0]
             .instructions
@@ -822,7 +821,7 @@ mod tests {
         let src = "int main(void) { return 1 + 2 * 3 - 4; }";
         let parsed = Parser::parse_program(src).unwrap();
         let ir = IrLowerer::lower_program(&parsed.arena, &parsed.program);
-        let x86 = Codegen::generate_x86(&ir);
+        let x86 = Codegen::generate_x86(&ir, &crate::typecheck::SymbolTable::new());
 
         let has_add = x86.functions[0].instructions.iter().any(|i| {
             matches!(
@@ -862,7 +861,7 @@ mod tests {
         let src = "int main(void) { return 10 / 2 + 7 % 3; }";
         let parsed = Parser::parse_program(src).unwrap();
         let ir = IrLowerer::lower_program(&parsed.arena, &parsed.program);
-        let x86 = Codegen::generate_x86(&ir);
+        let x86 = Codegen::generate_x86(&ir, &crate::typecheck::SymbolTable::new());
 
         let has_cdq = x86.functions[0]
             .instructions
@@ -882,7 +881,7 @@ mod tests {
         let src = "int main(void) { return 3 <= 5; }";
         let parsed = Parser::parse_program(src).unwrap();
         let ir = IrLowerer::lower_program(&parsed.arena, &parsed.program);
-        let x86 = Codegen::generate_x86(&ir);
+        let x86 = Codegen::generate_x86(&ir, &crate::typecheck::SymbolTable::new());
 
         let has_set_cc = x86.functions[0]
             .instructions
@@ -896,7 +895,7 @@ mod tests {
         let src = "int main(void) { return 0 && 5; }";
         let parsed = Parser::parse_program(src).unwrap();
         let ir = IrLowerer::lower_program(&parsed.arena, &parsed.program);
-        let x86 = Codegen::generate_x86(&ir);
+        let x86 = Codegen::generate_x86(&ir, &crate::typecheck::SymbolTable::new());
 
         let has_jmp_cc = x86.functions[0]
             .instructions

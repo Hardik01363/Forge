@@ -1,6 +1,6 @@
 use crate::ast::{
-    AstArena, BinaryOp, BlockItem, Declaration, ExprId, ExprKind, ForInit,
-    FunctionDeclaration, Statement, UnaryOp,
+    AstArena, BinaryOp, BlockItem, Declaration, ExprId, ExprKind, ForInit, FunctionDeclaration,
+    Statement, UnaryOp,
 };
 use crate::lexer::Span;
 use crate::parser::ParsedProgram;
@@ -263,7 +263,11 @@ impl<'a> Resolver<'a> {
     }
 
     fn resolve_declaration(&mut self, decl: &mut Declaration) -> Result<(), SemanticError> {
-        self.declare_local_var(&decl.name, decl.span)?
+        decl.name = self.declare_local_var(&decl.name, decl.span)?;
+        if let Some(init_id) = decl.init {
+            self.resolve_expr(init_id)?;
+        }
+        Ok(())
     }
 
     fn resolve_statement(&mut self, stmt: &mut Statement) -> Result<(), SemanticError> {
@@ -559,11 +563,11 @@ mod tests {
         let mut parsed = Parser::parse_program(src).unwrap();
         Resolver::resolve_program(&mut parsed).unwrap();
 
-        match &parsed.program.function.body[0] {
+        match &parsed.program.functions[0].body.as_ref().unwrap()[0] {
             BlockItem::Declaration(decl) => assert_eq!(decl.name, "a.0"),
             other => panic!("expected Declaration, got {other:?}"),
         }
-        match &parsed.program.function.body[2] {
+        match &parsed.program.functions[0].body.as_ref().unwrap()[2] {
             BlockItem::Statement(Statement::Return(expr_id)) => {
                 assert_eq!(
                     parsed.arena[*expr_id].kind,
@@ -638,7 +642,7 @@ mod tests {
         Resolver::resolve_program(&mut parsed).unwrap();
 
         //outer 'a' is a.0, inner 'a' is a.1, return uses outer a.0
-        match &parsed.program.function.body[2] {
+        match &parsed.program.functions[0].body.as_ref().unwrap()[2] {
             BlockItem::Statement(Statement::Return(expr_id)) => {
                 assert_eq!(
                     parsed.arena[*expr_id].kind,
