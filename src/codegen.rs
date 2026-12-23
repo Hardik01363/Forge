@@ -658,6 +658,15 @@ impl Codegen {
                     X86Instruction::Label(label) => {
                         writeln!(out, "{}:", label).unwrap();
                     }
+                    X86Instruction::Push(op) => {
+                        writeln!(out, "    pushq {}", Self::format_qword_operand(op)).unwrap();
+                    }
+                    X86Instruction::DeallocateCallArgs(bytes) => {
+                        writeln!(out, "    addq ${bytes}, %rsp").unwrap();
+                    }
+                    X86Instruction::Call(target) => {
+                        writeln!(out, "    call {target}").unwrap();
+                    }
                     _ => unreachable!(),
                 }
             }
@@ -675,8 +684,28 @@ impl Codegen {
             X86Operand::Reg(X86Reg::AX) => "%eax".to_string(),
             X86Operand::Reg(X86Reg::CX) => "%ecx".to_string(),
             X86Operand::Reg(X86Reg::DX) => "%edx".to_string(),
+            X86Operand::Reg(X86Reg::DI) => "%edi".to_string(),
+            X86Operand::Reg(X86Reg::SI) => "%esi".to_string(),
+            X86Operand::Reg(X86Reg::R8) => "%r8d".to_string(),
+            X86Operand::Reg(X86Reg::R9) => "%r9d".to_string(),
             X86Operand::Reg(X86Reg::R10) => "%r10d".to_string(),
-            X86Operand::Reg(X86Reg::R11) => "%r11d".to_string(),
+            X86Operand::Reg(X86Reg::R11) => "%r11d".to_string(), // keep "%r11d" here!
+            X86Operand::Stack(offset) => format!("{offset}(%rbp)"),
+        }
+    }
+
+    fn format_qword_operand(op: &X86Operand) -> String {
+        match op {
+            X86Operand::Imm(val) => format!("${val}"),
+            X86Operand::Reg(X86Reg::AX) => "%rax".to_string(),
+            X86Operand::Reg(X86Reg::CX) => "%rcx".to_string(),
+            X86Operand::Reg(X86Reg::DX) => "%rdx".to_string(),
+            X86Operand::Reg(X86Reg::DI) => "%rdi".to_string(),
+            X86Operand::Reg(X86Reg::SI) => "%rsi".to_string(),
+            X86Operand::Reg(X86Reg::R8) => "%r8".to_string(),
+            X86Operand::Reg(X86Reg::R9) => "%r9".to_string(),
+            X86Operand::Reg(X86Reg::R10) => "%r10".to_string(),
+            X86Operand::Reg(X86Reg::R11) => "%r11".to_string(),
             X86Operand::Stack(offset) => format!("{offset}(%rbp)"),
         }
     }
