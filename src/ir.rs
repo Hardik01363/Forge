@@ -573,13 +573,13 @@ impl<'a> IrLowerer<'a> {
     //lowers an AST program into an `IrProgram`.
     pub fn lower_program(arena: &AstArena, program: &Program) -> IrProgram {
         let mut functions = Vec::new();
+        let mut lowerer = IrLowerer::new(arena);
 
         for func in &program.functions {
             let Some(body) = &func.body else {
                 continue; //forward declaration only
             };
 
-            let mut lowerer = IrLowerer::new(arena);
             for item in body {
                 lowerer.lower_block_item(item);
             }
@@ -593,7 +593,7 @@ impl<'a> IrLowerer<'a> {
             functions.push(IrFunction {
                 name: func.name.clone(),
                 params: func.params.clone(),
-                instructions: lowerer.instructions,
+                instructions: std::mem::take(&mut lowerer.instructions),
             });
         }
         IrProgram { functions }
