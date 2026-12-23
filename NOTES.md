@@ -220,3 +220,31 @@ A dedicated semantic validation pass runs between parsing and IR lowering (`--va
 ### `switch` / `case` / `default`
 - **Compile-Time Constant Evaluation:** `eval_const_expr` folds constant integer expressions in `case` labels using 32-bit C wrapping semantics, rejecting non-constant expressions (`Identifier`, `Float`, `++`/`--`) and duplicate `case` values via a per-switch `HashSet<i64>`.
 - **Dispatch & Fallthrough:** `IrLowerer` evaluates the `switch` expression once, emits an `Equal` + `JumpIfNotZero` dispatch table for every `case` (falling back to `default` or `break_label`), and then lowers the `switch` body linearly so C fallthrough works naturally.
+
+---
+
+## Multi-Function Programs, Type Checking & System V ABI Calls (`src/typecheck.rs`, `src/codegen.rs`, `src/main.rs`)
+
+### Parser & External-Linkage Resolution (`src/parser.rs`, `src/resolve.rs`)
+- **Multi-Function Translation Units:** `Program` holds `Vec<FunctionDeclaration>`, supporting arbitrary numbers of forward declarations (`body: None`) and definitions (`body: Some(...)`), plus block-scope forward function declarations (`int helper(int x);` disambiguated via 3-token `VecDeque` lookahead).
+- **External Linkage vs. Local Shadowing:** `Resolver` tracks `has_linkage: bool` on scope entries. Local variables get unique renamed identifiers (`a.0`), while function declarations preserve their exact linker symbol name and forbid incompatible redeclarations in the same scope.
+
+### Type Checking Pass (`src/typecheck.rs`)
+- Runs immediately after `Resolver` (`--validate`) and builds the global `SymbolTable` distinguishing `Type::Int` from `Type::FunType { param_count }`.
+- Enforces:
+  - Consistent function parameter counts across declarations and definitions.
+  - No duplicate function definitions.
+  - Call-site arity matching (`foo(a, b)`).
+  - Separation of callable vs. value symbols (rejects calling an `int` or using a function name as a variable).
+
+### System V AMD64 Calling Convention (`src/codegen.rs`)
+- **Outgoing Calls (`FunCall`):**
+  1. First 6 arguments are moved into `%edi`, `%esi`, `%edx`, `%ecx`, `%r8d`, `%r9d`.
+  2. Arguments 7+ are pushed onto the stack in reverse order via `pushq` (with 8 bytes of pre-call padding if the stack-argument count is odd so `%rsp` remains 16-byte aligned at `call`).
+  3. Calls locally defined functions directly (`call <name>`) and external/libc symbols via the Procedure Linkage Table (`call <name>@PLT`).
+  4. Cleans up stack arguments and padding with `addq $N, %rsp`, then reads the return value from `%eax`.
+- **Callee Prologue:** Copies incoming arguments 1–6 from argument registers and arguments 7+ from positive `%rbp` offsets (`16(%rbp)`, `24(%rbp)`, ...) into their local stack slots.
+- **Translation-Unit Label Counter:** `IrLowerer` maintains a single `label_counter` across all functions in a file so compiler-generated labels never collide in the emitted `.s` file.
+
+### Multi-File Driver (`src/main.rs`)
+- Added `-c` (emit `.o` object files) and support for compiling multiple `.c` inputs, linking prebuilt `.o`/`.s` files, and forwarding `-l<lib>` flags through `gcc`.
